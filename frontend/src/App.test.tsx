@@ -17,10 +17,10 @@ function sse(chunks: string[], status = 200): Response {
 
 const HEALTH = { status: "ok", version: "1.0.0", llm: "qwen3:4b", embeddings: "bge-m3" };
 
-function installFetch(chatResponse: () => Response, health: unknown = HEALTH) {
+function installFetch(chatResponse: () => Response, health: unknown = HEALTH, healthStatus = 200) {
   const spy = vi.fn((url: string, init?: RequestInit) => {
     void init;
-    if (String(url).includes("/api/health")) return Promise.resolve(Response.json(health));
+    if (String(url).includes("/api/health")) return Promise.resolve(Response.json(health, { status: healthStatus }));
     return Promise.resolve(chatResponse());
   });
   vi.stubGlobal("fetch", spy as unknown as typeof fetch);
@@ -46,7 +46,8 @@ describe("App", () => {
   });
 
   it("marca el backend como degradado", async () => {
-    installFetch(() => sse([]), { ...HEALTH, status: "degraded" });
+    // El backend real responde 503 con el detalle en el cuerpo.
+    installFetch(() => sse([]), { ...HEALTH, status: "degraded" }, 503);
     render(<App />);
     expect(await screen.findByText(/degradado/)).toBeInTheDocument();
   });
@@ -219,5 +220,75 @@ describe("App: link mágico de acceso", () => {
     await waitFor(() => expect(getApiKey()).toBe("clave-magica-123"));
     expect(window.location.hash).toBe("");
     window.location.hash = "";
+  });
+});
+
+describe("App: conversación larga", () => {
+  const fin = (answer: string) =>
+    sse([
+      `data: ${JSON.stringify({
+        type: "end",
+        data: { answer, grounded: null, no_context: false, rewrites: 0, sources: [] },
+      })}\n\n`,
+    ]);
+
+  // Los topes de ChatRequest en el backend. Pasarlos es un 422 que se repite en
+  // cada pregunta siguiente: el historial solo crece.
+  function cabeEnElBackend(body: { history: { role: string; content: string }[] }) {
+    expect(body.history.length).toBeLessThanOrEqual(50);
+    for (const m of body.history) expect([...m.content].length).toBeLessThanOrEqual(8000);
+    if (body.history.length > 0) expect(body.history[0].role).toBe("user");
+  }
+
+  it("sigue preguntando después de más de 25 turnos y de una respuesta enorme", async () => {
+    let n = 0;
+    // La tercera respuesta mide 9000 caracteres y su corte cae sobre emojis.
+    const spy = installFetch(() => fin(++n === 3 ? "⚡🔌".repeat(4500) : `respuesta ${n}`));
+    render(<App />);
+    for (let i = 1; i <= 28; i++) {
+      await userEvent.click(screen.getByPlaceholderText(/Escribe tu pregunta/));
+      await userEvent.paste(`pregunta ${i}`);
+      await userEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+      await waitFor(() => expect(n).toBe(i));
+      await screen.findByRole("button", { name: "Enviar" });
+    }
+    const bodies = spy.mock.calls
+      .filter((c) => String(c[0]).includes("/api/chat"))
+      .map((c) => JSON.parse(c[1]!.body as string));
+    expect(bodies).toHaveLength(28);
+    bodies.forEach(cabeEnElBackend);
+    // Lo que se descarta es lo viejo: el último turno siempre viaja.
+    expect(bodies[27].history.at(-1)).toEqual({ role: "assistant", content: "respuesta 27" });
+  });
+});
+
+describe("App: intento devuelto", () => {
+  it("un error del servidor devuelve la pregunta también en el aviso de cuota", async () => {
+    // El backend cobra al abrir el stream (cabecera a 0) y devuelve el intento
+    // si el agente falla: el aviso no puede quedarse en "Agotaste".
+    installFetch(() => {
+      const r = sse([
+        'data: {"type":"error","data":{"message":"Error interno","quota_remaining":1}}\n\n',
+      ]);
+      r.headers.set("X-Quota-Remaining", "0");
+      return r;
+    });
+    render(<App />);
+    await ask();
+    expect(await screen.findByText(/Error interno/)).toBeInTheDocument();
+    expect(screen.getByText(/Te queda 1 pregunta hoy/)).toBeInTheDocument();
+  });
+});
+
+describe("App: link de acceso mal codificado", () => {
+  it("una clave con un % suelto no deja la página en blanco", async () => {
+    window.location.hash = "#acceso=clave%zz-100%";
+    localStorage.clear();
+    installFetch(() => sse([]));
+    render(<App />);
+    expect(await screen.findByPlaceholderText(/Escribe tu pregunta/)).toBeInTheDocument();
+    expect(localStorage.getItem("sein-rag-api-key")).toBe("clave%zz-100%");
+    window.location.hash = "";
+    localStorage.clear();
   });
 });

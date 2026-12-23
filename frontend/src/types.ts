@@ -62,7 +62,8 @@ export type SseEvent =
         claim_issues: ClaimIssue[];
       };
     }
-  | { type: "error"; data: { message: string } };
+  // quota_remaining: el intento se devolvió porque el fallo fue del servidor.
+  | { type: "error"; data: { message: string; quota_remaining?: number } };
 
 export interface HealthInfo {
   status: string;
