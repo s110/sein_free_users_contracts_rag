@@ -30,6 +30,26 @@ class LoadedDocument:
     body: str
 
 
+class _LoaderSinFechas(yaml.SafeLoader):
+    """SafeLoader que deja las fechas como texto en vez de construirlas."""
+
+
+_LoaderSinFechas.yaml_implicit_resolvers = {
+    k: [(tag, regex) for tag, regex in v if tag != "tag:yaml.org,2002:timestamp"]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
+def _parse_yaml(text: str) -> object:
+    try:
+        return yaml.safe_load(text)
+    except ValueError:
+        # `fecha_suscripcion: 2024-02-30` parece fecha y no lo es: PyYAML lanza
+        # ValueError, que no es YAMLError, y un solo contrato así abortaba la
+        # corrida entera. El valor queda como texto y el resto se conserva.
+        return yaml.load(text, Loader=_LoaderSinFechas)  # noqa: S506 (hereda de SafeLoader)
+
+
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", re.DOTALL)
 
 
@@ -39,10 +59,10 @@ def split_frontmatter(text: str) -> tuple[dict, str]:
     if not m:
         return {}, text
     try:
-        data = yaml.safe_load(m.group(1)) or {}
+        data = _parse_yaml(m.group(1)) or {}
         if not isinstance(data, dict):
             return {}, text
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         log.warning("Frontmatter inválido, se ingesta sin metadata")
         return {}, text
     return data, m.group(2).lstrip("\n")
@@ -85,8 +105,8 @@ def read_document(path: Path, vault_root: Path) -> LoadedDocument:
         log.info("Sin source_hash en frontmatter, fallback a hash de contenido: %s", path.name)
 
     tags = fm.get("tags") or []
-    if isinstance(tags, str):
-        tags = [tags]
+    if not isinstance(tags, list):
+        tags = [tags]  # `tags: contrato` o `tags: 2024`
 
     meta = DocumentMeta(
         source_file=str(fm.get("source_file") or path.name),

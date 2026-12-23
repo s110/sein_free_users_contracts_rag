@@ -66,8 +66,14 @@ class IngestStats:
         return self.failed == 0 and self.purge_skipped == 0
 
 
+class CollectionDimensionError(RuntimeError):
+    """La colección guarda vectores de otro tamaño que el del embedder."""
+
+
 def ensure_collection(client: QdrantClient, name: str, dim: int) -> None:
     """Crea la colección si falta y **siempre** reconcilia los índices.
+
+    Lanza `CollectionDimensionError` si ya existe con otra dimensión.
 
     Antes esto retornaba temprano cuando la colección ya existía, así que una
     colección creada por una versión anterior (o a mano) se quedaba sin los
@@ -81,6 +87,17 @@ def ensure_collection(client: QdrantClient, name: str, dim: int) -> None:
             vectors_config=models.VectorParams(size=dim, distance=models.Distance.COSINE),
         )
         log.info("Colección '%s' creada (dim=%d, cosine)", name, dim)
+    else:
+        # Con otra dimensión Qdrant rechaza todos los upsert, y el borrado de
+        # la versión vieja va antes: un `--force` tras cambiar de embedder
+        # vaciaba el índice documento a documento.
+        vectors = client.get_collection(name).config.params.vectors
+        actual = getattr(vectors, "size", None)
+        if actual != dim:
+            raise CollectionDimensionError(
+                f"La colección '{name}' guarda vectores de dimensión {actual} y el embedder "
+                f"produce {dim}. Vuelve al modelo anterior o ingesta en otra RAG_COLLECTION."
+            )
 
     ensure_payload_indexes(client, name)
 
@@ -308,6 +325,11 @@ def ingest_vault(
             # como fallido: el cron tiene que enterarse del fichero vacío.
             log.warning("Documento vacío: %s. Su versión indexada entra en la purga", path)
             continue
+        except Exception as e:  # noqa: BLE001 — un doc malo no aborta la corrida
+            stats.failed += 1
+            log.error("Frontmatter o contenido no interpretable en %s: %s", path, e)
+            seen_doc_ids.add(doc_id_for(path, vault_dir))
+            continue
         seen_doc_ids.add(doc.doc_id)
 
         # `source_hash` es el hash del PDF, no del markdown: un enriquecimiento
@@ -327,8 +349,14 @@ def ingest_vault(
                 doc.doc_id, doc.body, doc.meta, max_chars=chunk_size, overlap_chars=chunk_overlap
             )
             if not chunks:
-                log.warning("Sin chunks tras el chunking, se salta: %s", doc.doc_id)
+                # Solo cabeceras: el mismo caso que el documento vacío de
+                # arriba, y la misma salida para su versión vieja.
+                log.warning(
+                    "Documento sin texto que indexar: %s. Su versión indexada entra en la purga",
+                    doc.doc_id,
+                )
                 stats.failed += 1
+                seen_doc_ids.discard(doc.doc_id)
                 continue
             # Embeber ANTES de borrar: el borrado y el upsert no son atómicos,
             # y si el embedder fallaba en medio (Ollama sin memoria) el
