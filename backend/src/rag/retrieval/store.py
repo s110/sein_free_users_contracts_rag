@@ -32,6 +32,9 @@ FILTERABLE_FIELDS = {
 }
 
 RRF_K = 60
+# Tope de valores que se piden a un facet (el default de Qdrant son 10). El
+# índice real tiene 7767 documentos y 2758 fechas distintas.
+MAX_DISTINCT = 1_000_000
 
 
 def _build_filter(filters: dict | None) -> models.Filter | None:
@@ -198,25 +201,23 @@ class HybridStore:
         return results
 
     def count_distinct_docs(self, filters: dict | None = None) -> int:
-        """Documentos distintos que coinciden con los filtros (solo payload)."""
-        qfilter = _build_filter(filters)
-        seen: set[str] = set()
-        offset = None
-        while True:
-            points, offset = self.client.scroll(
-                collection_name=self.collection,
-                scroll_filter=qfilter,
-                with_payload=["doc_id"],
-                with_vectors=False,
-                limit=1024,
-                offset=offset,
-            )
-            for p in points:
-                doc_id = (p.payload or {}).get("doc_id")
-                if doc_id:
-                    seen.add(doc_id)
-            if offset is None:
-                return len(seen)
+        """Documentos distintos que coinciden con los filtros."""
+        return len(self._distinct("doc_id", _build_filter(filters)))
+
+    def _distinct(self, field: str, qfilter: models.Filter | None) -> list[str]:
+        """Valores distintos de un campo con índice keyword.
+
+        Los cuenta Qdrant sobre su índice. Traer los 126 mil puntos para
+        deduplicar aquí tardaba segundo y medio por pregunta.
+        """
+        hits = self.client.facet(
+            collection_name=self.collection,
+            key=field,
+            facet_filter=qfilter,
+            limit=MAX_DISTINCT,
+            exact=True,
+        ).hits
+        return [str(h.value) for h in hits]
 
     def _dense_search(
         self, query: str, qfilter: models.Filter | None, limit: int | None = None
@@ -269,38 +270,45 @@ class HybridStore:
 
         "¿El contrato más reciente?" no es respondible por similitud semántica:
         el retrieval trae fragmentos parecidos a la pregunta, no el máximo de
-        un campo. Esto escanea la metadata (solo payload, sin vectores) y
-        resuelve el superlativo de verdad. Respeta los filtros activos, así
-        "la adenda más reciente de X" y "los 3 contratos más nuevos" funcionan.
+        un campo. Esto recorre las fechas distintas desde el extremo y toma
+        documentos hasta reunir N. Respeta los filtros activos, así "la adenda
+        más reciente de X" y "los 3 contratos más nuevos" funcionan.
         """
         qfilter = _build_filter(filters)
+        # Una fecha vacía no es una fecha: ordenaría antes que todas.
+        fechas = [f for f in self._distinct("fecha_suscripcion", qfilter) if f]
         by_doc: dict[str, dict] = {}
-        offset = None
-        while True:
-            points, offset = self.client.scroll(
-                collection_name=self.collection,
-                scroll_filter=qfilter,
-                with_payload=[
-                    "doc_id",
-                    "source_file",
-                    "tipo",
-                    "usuario_libre",
-                    "suministrador",
-                    "fecha_suscripcion",
-                ],
-                with_vectors=False,
-                limit=1024,
-                offset=offset,
+        for fecha in sorted(fechas, reverse=latest):
+            misma_fecha = models.FieldCondition(
+                key="fecha_suscripcion", match=models.MatchValue(value=fecha)
             )
-            for pt in points:
-                payload = pt.payload or {}
-                doc_id, fecha = payload.get("doc_id"), payload.get("fecha_suscripcion")
-                if doc_id and fecha:
-                    by_doc.setdefault(doc_id, payload)
-            if offset is None:
-                break
-        ordered = sorted(by_doc.values(), key=lambda p: p["fecha_suscripcion"], reverse=latest)
-        return ordered[:n]
+            must = [*(qfilter.must if qfilter else []), misma_fecha]  # type: ignore[misc]
+            offset = None
+            while True:
+                points, offset = self.client.scroll(
+                    collection_name=self.collection,
+                    scroll_filter=models.Filter(must=must),
+                    with_payload=[
+                        "doc_id",
+                        "source_file",
+                        "tipo",
+                        "usuario_libre",
+                        "suministrador",
+                        "fecha_suscripcion",
+                    ],
+                    with_vectors=False,
+                    limit=256,
+                    offset=offset,
+                )
+                for pt in points:
+                    payload = pt.payload or {}
+                    if payload.get("doc_id"):
+                        by_doc.setdefault(payload["doc_id"], payload)
+                    if len(by_doc) == n:
+                        return list(by_doc.values())
+                if offset is None:
+                    break
+        return list(by_doc.values())
 
     def list_documents(self) -> list[dict]:
         """Todos los documentos únicos indexados, para auditar el índice.
