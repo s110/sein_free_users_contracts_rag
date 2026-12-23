@@ -33,6 +33,9 @@ Escenario (cada paso depende del anterior):
    con una fecha imposible y `tags` numérico, otro que se queda solo con
    cabeceras, y un `--force` contra una colección de otra dimensión (el índice
    tiene que quedar intacto).
+8. Comparación de ocho contratos largos: 16 fragmentos no caben enteros en la
+   ventana de 8192 tokens del modelo local. Cada empresa tiene que salir con su
+   cifra y citando su propio contrato.
 
 Artefactos en `artifacts/e2e/` (raíz de la repo):
 - `report.json`: entradas (hashes de fixtures, modelos, imagen), observaciones
@@ -102,6 +105,69 @@ SOLO_CABECERAS = "contratos/se_queda_en_cabeceras"
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+COMPARADOS = {
+    "AGROINDUSTRIAS PACASMAYO S.A.": "3.4",
+    "CEMENTOS DEL ALTIPLANO S.A.": "18.2",
+    "FUNDICION SANTA ROSA S.A.": "7.6",
+    "HILANDERIA MARANGANI S.A.": "2.9",
+    "MOLINOS DEL SUR S.A.": "5.7",
+    "PAPELERA RIMAC S.A.": "9.3",
+    "PLASTICOS CALLAO S.A.": "4.8",
+    "TEXTIL LOS ANDES S.A.": "6.5",
+}
+
+
+def escribir_comparados(vault: Path) -> None:
+    """Ocho contratos del mismo suministrador con articulado largo de verdad."""
+    (vault / "contratos").mkdir(parents=True)
+    for i, (empresa, mw) in enumerate(COMPARADOS.items(), start=1):
+        ruc = f"201000{i:02d}{i:03d}"
+        clausulas = "\n\n".join(
+            f"{j}.{k} Las partes acuerdan que toda facturación emitida por el Suministrador "
+            f"vence a los {10 + j + k} días calendario de su recepción, que la demora genera "
+            "el interés legal sin necesidad de constitución en mora, y que cualquier reclamo "
+            "se presenta por escrito dentro del plazo previsto, sin suspender el pago de la "
+            "parte no reclamada."
+            for j in range(3, 7)
+            for k in range(1, 6)
+        )
+        (vault / "contratos" / f"ENGI_{ruc}_2025{i:02d}10_88{i:02d}_00.md").write_text(
+            f"""---
+source_file: "ENGI_{ruc}_2025{i:02d}10_88{i:02d}_00.pdf"
+source_hash: "{sha256_bytes(empresa.encode())[:16]}"
+tipo: "contrato"
+suministrador: "Engie Energía Perú S.A."
+suministrador_code: "ENGI"
+usuario_libre: "{empresa}"
+ruc_usuario_libre: "{ruc}"
+fecha_suscripcion: "2025-{i:02d}-10"
+---
+
+## Página 1
+
+Contrato de suministro que celebran Engie Energía Perú S.A. (el "Suministrador")
+y {empresa}, con RUC N° {ruc} (el "Cliente").
+
+2.1 La potencia contratada del Cliente {empresa} es de {mw} MW para el año 2026.
+
+{clausulas}
+""",
+            encoding="utf-8",
+        )
+
+
+def citas_cruzadas(end: dict) -> list[str]:
+    """Líneas de la respuesta que nombran una empresa y citan el contrato de otra."""
+    fuentes = {s["n"]: s.get("usuario_libre") for s in end.get("sources") or []}
+    malas = []
+    for linea in end.get("answer", "").splitlines():
+        empresas = {e for e in COMPARADOS if e.removesuffix(" S.A.") in linea.upper()}
+        citadas = {fuentes.get(int(n)) for n in re.findall(r"\[(\d+)\]", linea)}
+        if len(empresas) == 1 and citadas and not empresas & citadas:
+            malas.append(linea)
+    return malas
 
 
 def fixture_hashes() -> dict[str, str]:
@@ -856,6 +922,54 @@ def scenario(workdir: Path, checks: Checks, obs: dict, transcript: list) -> None
         str(index_snapshot(client, otra_dim)["docs"]),
     )
 
+    # 8. Más contexto del que cabe en la ventana -------------------------
+    # Ollama recorta en silencio un prompt que pasa de num_ctx: el modelo perdía
+    # las reglas del sistema y los primeros fragmentos, y numeraba desde [1] los
+    # que le quedaban. La cifra salía citando el contrato de otra empresa.
+    print("8. comparación de ocho contratos largos")
+    comparados = workdir / "vault_comparados"
+    escribir_comparados(comparados)
+    col = "e2e_comparados"
+    r = obs["ingest_12_comparados"] = ingest(workdir, comparados, collection=col)
+    checks.add("comparar.ingesta_exit_0", r["exit_code"] == 0, str(r))
+    api = start_api(
+        workdir,
+        port=FAULT_API_PORT,
+        log_name="api_comparados.log",
+        extra_env={"RAG_COLLECTION": col},
+    )
+    try:
+        q6 = (
+            "Compara los 8 contratos de Engie en una tabla con la empresa y su "
+            "potencia contratada para el año 2026."
+        )
+        out = chat(q6, port=FAULT_API_PORT)
+        transcript.append({"id": "comparar_ocho", "question": q6, **out})
+        end = out["end"] or {}
+        answer = end.get("answer", "")
+        checks.add(
+            "comparar.las_fuentes_cubren_los_ocho",
+            {x.get("usuario_libre") for x in end.get("sources") or []} == set(COMPARADOS),
+            str(out["error"]),
+        )
+        faltan = [
+            e
+            for e, mw in COMPARADOS.items()
+            if not any(
+                e.removesuffix(" S.A.") in linea.upper() and number_in(linea, mw)
+                for linea in answer.splitlines()
+            )
+        ]
+        checks.add("comparar.cada_empresa_con_su_cifra", not faltan, f"{faltan} en {answer}")
+        cruzadas = citas_cruzadas(end)
+        checks.add(
+            "comparar.cada_cita_apunta_a_su_contrato",
+            "[" in answer and not cruzadas,
+            str(cruzadas) or answer,
+        )
+    finally:
+        stop(api)
+
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -878,7 +992,7 @@ def main() -> int:
         checks.add("escenario.sin_excepciones", False, error)
     finally:
         compose("down", "-v", "--remove-orphans")
-        for name in ("api.log", "api_falseada.log", "api_publica.log"):
+        for name in ("api.log", "api_falseada.log", "api_publica.log", "api_comparados.log"):
             if (workdir / name).exists():
                 shutil.copy(workdir / name, OUT_DIR / name)
         shutil.rmtree(workdir, ignore_errors=True)
