@@ -136,16 +136,6 @@ describe("Message", () => {
     expect(screen.getByText(/Buscando en los contratos/)).toBeInTheDocument();
   });
 
-  it("oculta el estado en cuanto llegan tokens", () => {
-    render(
-      <Message
-        message={assistant({ streaming: true, status: "Redactando", content: "Ya hay texto" })}
-        onCite={() => {}} onShowSources={() => {}}
-      />,
-    );
-    expect(screen.queryByText(/Redactando…/)).not.toBeInTheDocument();
-  });
-
   it("cuenta las afirmaciones contrastadas cuando todas se sustentan", () => {
     render(
       <Message

@@ -6,7 +6,9 @@
   --text: #e6edf3;
   --text-dim: #8b98a5;
   --accent: #4da3ff;
-  --accent-dim: #1c3a5e;
+  --accent-dim: #1a365a;
+  /* Texto sobre botones de color: el blanco se quedaba en 2,6:1. */
+  --on-accent: #0f1419;
   --ok: #3fb950;
   --warn: #d29922;
   --err: #f85149;
@@ -58,7 +60,7 @@ select:focus-visible, textarea:focus-visible {
   padding: 0.3rem 0.5rem; border-radius: 4px; margin-left: 0.4rem; width: 240px;
 }
 .settings button {
-  background: var(--accent); border: none; color: #fff; padding: 0.35rem 0.8rem;
+  background: var(--accent); border: none; color: var(--on-accent); padding: 0.35rem 0.8rem;
   border-radius: 4px; cursor: pointer;
 }
 
@@ -111,6 +113,7 @@ select:focus-visible, textarea:focus-visible {
   padding: 0.8rem 1rem; border-radius: 12px 12px 12px 2px; width: fit-content; min-width: 200px;
 }
 .agent-status { color: var(--text-dim); font-size: 0.82rem; display: flex; align-items: center; gap: 0.5rem; }
+.msg-body:not(:empty) + .agent-status { margin-top: 0.6rem; }
 .spinner {
   width: 10px; height: 10px; border: 2px solid var(--border); border-top-color: var(--accent);
   border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block;
@@ -124,7 +127,7 @@ select:focus-visible, textarea:focus-visible {
   border-radius: 10px; font-size: 0.72rem; padding: 0 0.4rem; margin: 0 0.1rem;
   cursor: pointer; vertical-align: super; line-height: 1.3;
 }
-.citation-chip:hover { background: var(--accent); color: #fff; }
+.citation-chip:hover { background: var(--accent); color: var(--on-accent); }
 
 /* --- Markdown renderizado (respuestas y snippets de fuentes) --- */
 .msg-body > :first-child, .source-snippet > :first-child { margin-top: 0; }
@@ -195,7 +198,7 @@ select:focus-visible, textarea:focus-visible {
 }
 .composer textarea:focus { border-color: var(--accent); }
 .composer button {
-  background: var(--accent); color: #fff; border: none; border-radius: 8px;
+  background: var(--accent); color: var(--on-accent); border: none; border-radius: 8px;
   padding: 0 1.2rem; cursor: pointer; font-size: 0.9rem;
 }
 .composer button:disabled { opacity: 0.4; cursor: default; }
@@ -233,5 +236,14 @@ select:focus-visible, textarea:focus-visible {
 .source-link { color: var(--accent); font-size: 0.78rem; }
 
 @media (max-width: 900px) {
-  .sources-panel { position: fixed; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: -8px 0 24px rgba(0,0,0,0.5); }
+  /* Sin esto los filtros ensanchaban la página: 492 px en una pantalla de 375. */
+  .topbar, .topbar-right, .filters-bar, .settings { flex-wrap: wrap; }
+  .topbar { gap: 0.4rem 0.8rem; }
+  .filters-bar input { flex: 1 1 140px; width: auto; min-width: 0; }
+  .settings input { width: 100%; margin: 0.3rem 0 0; }
+  .sources-panel { max-width: 100vw; position: fixed; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: -8px 0 24px rgba(0,0,0,0.5); }
+}
+
+@media (max-width: 600px) {
+  .subtitle { display: none; }
 }
