@@ -5,7 +5,7 @@ Eventos SSE de /api/chat:
 - sources {sources: [...]} — fuentes citables [n] antes de generar
 - token   {text}           — tokens de la respuesta en streaming
 - end     {answer, grounded, no_context, rewrites}
-- error   {message}
+- error   {message, quota_remaining?}  — la cuota tras devolver el intento
 """
 
 from __future__ import annotations
@@ -182,6 +182,23 @@ def _client_ip(request: Request) -> str:
     return peer or "desconocida"
 
 
+def _quota_key(ip: str) -> str:
+    """Clave de la cuota: la IPv4 tal cual, o el /64 de una IPv6.
+
+    Una conexión doméstica recibe un /64 entero y el sistema operativo rota de
+    dirección dentro de él. Contando por dirección, cada una estrenaba cuota.
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 4:
+        return ip
+    if addr.ipv4_mapped:
+        return str(addr.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(addr), 64), strict=False))
+
+
 async def chat_access(request: Request) -> None:
     """Acceso a /api/chat: clave válida = ilimitado; sin clave, cuota por IP.
 
@@ -201,7 +218,7 @@ async def chat_access(request: Request) -> None:
     if not settings.public_chat:
         await require_api_key(request)
         return
-    request.state.quota_ip = _client_ip(request)
+    request.state.quota_ip = _quota_key(_client_ip(request))
 
 
 async def consume_quota(request: Request) -> int | None:
@@ -407,13 +424,15 @@ async def chat(request: Request, body: ChatRequest):
             # El fallo es del servidor: el intento se devuelve. Un corte del
             # cliente o "Detener" no llegan aquí y siguen contando, o cada
             # pregunta abandonada a medias saldría gratis.
+            data = {"message": f"Error interno del agente. Referencia para soporte: {ref}"}
             ip = getattr(request.state, "quota_ip", None)
             if ip is not None:
-                await asyncio.to_thread(request.app.state.quota.refund, ip)
-            yield _sse(
-                "error",
-                {"message": f"Error interno del agente. Referencia para soporte: {ref}"},
-            )
+                # La cabecera X-Quota-Remaining ya salió con el intento cobrado:
+                # sin este dato la interfaz seguía diciendo "Agotaste".
+                data["quota_remaining"] = await asyncio.to_thread(
+                    request.app.state.quota.refund, ip
+                )
+            yield _sse("error", data)
 
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     if remaining is not None:
