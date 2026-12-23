@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     )
     log.info(
         "API lista: llm=%s embed=%s collection=%s",
-        settings.llm_model,
+        settings.active_llm_model,
         settings.embedding_model,
         settings.collection,
     )
@@ -270,9 +270,7 @@ async def health(request: Request, response: Response):
     out = {
         "status": "ok",
         "version": __version__,
-        "llm": settings.deepseek_model
-        if settings.llm_provider == "deepseek"
-        else settings.llm_model,
+        "llm": settings.active_llm_model,
         "embeddings": settings.embedding_model,
     }
     try:
@@ -342,7 +340,7 @@ async def meta(request: Request):
     return {
         "version": __version__,
         "prompt_version": prompts.PROMPT_VERSION,
-        "llm": settings.llm_model,
+        "llm": settings.active_llm_model,
         "embeddings": settings.embedding_model,
         "collection": settings.collection,
     }

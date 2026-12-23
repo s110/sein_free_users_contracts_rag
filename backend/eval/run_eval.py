@@ -75,7 +75,7 @@ async def run(golden_path: Path, min_hit_rate: float | None, min_grounded: float
     with out_file.open("w") as f:
         header = {
             "prompt_version": prompts.PROMPT_VERSION,
-            "llm": settings.llm_model,
+            "llm": settings.active_llm_model,
             "embeddings": settings.embedding_model,
             "cases": len(cases),
             "retrieval_hit_rate": round(hits / with_expected, 3) if with_expected else None,
