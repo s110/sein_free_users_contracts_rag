@@ -302,11 +302,15 @@ class HybridStore:
         ordered = sorted(by_doc.values(), key=lambda p: p["fecha_suscripcion"], reverse=latest)
         return ordered[:n]
 
-    def list_documents(self, limit: int = 500) -> list[dict]:
-        """Documentos únicos indexados (para el panel de fuentes del frontend)."""
+    def list_documents(self) -> list[dict]:
+        """Todos los documentos únicos indexados, para auditar el índice.
+
+        Tenía un tope de 500 que nadie anunciaba: con 1500 documentos,
+        `/api/documents` respondía `count: 512` como si fuera el total.
+        """
         docs: dict[str, dict] = {}
         offset = None
-        while len(docs) < limit:
+        while True:
             points, offset = self.client.scroll(
                 collection_name=self.collection,
                 with_payload=[
