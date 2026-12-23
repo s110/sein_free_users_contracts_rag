@@ -42,6 +42,8 @@ MAX_HISTORY_MESSAGES = 8
 MAX_CLAIMS = 25
 # Un chunk son ~3200 caracteres; este techo solo protege de un chunk anómalo.
 VERIFY_FRAGMENT_CHARS = 6000
+# Tokens de la ventana que la generación deja libres para la respuesta.
+ANSWER_RESERVE_TOKENS = 1024
 
 
 # Cinturón léxico sobre el alcance que decide el modelo (texto ya en
@@ -216,14 +218,9 @@ def format_context(docs: list[RetrievedChunk]) -> str:
 
 
 def truncate_context(docs: list[RetrievedChunk], budget: int) -> str:
-    """Contexto para el verificador, recortando *cada* fuente por igual.
-
-    Antes se hacía `format_context(docs)[:12000]`, un corte plano al final:
-    con top_k=6 y chunks de 3200 caracteres, las fuentes [5] y [6] quedaban
-    fuera enteras. El verificador veía una respuesta que citaba hechos
-    ausentes de su contexto y devolvía `grounded: false`, así que la insignia
-    "⚠ Verificación no concluyente" aparecía justamente en las respuestas
-    bien citadas de varias fuentes.
+    """Contexto de como mucho `budget` caracteres de texto, recortando *cada*
+    fuente por igual: un corte plano al final deja fuera enteras las últimas,
+    y la respuesta no puede citarlas.
     """
     if not docs:
         return ""
@@ -233,6 +230,21 @@ def truncate_context(docs: list[RetrievedChunk], budget: int) -> str:
         for d in docs
     ]
     return format_context(trimmed)
+
+
+_PIECE_RE = re.compile(r"\d|[^\W\d_]+|[^\w\s]+|_")
+
+
+def estimate_tokens(text: str) -> int:
+    """Tokens que ocupa `text` en Qwen, sin tener su tokenizador a mano.
+
+    Un token por cifra, por grupo de signos y por cada 5 letras de palabra.
+    Contar solo caracteres no sirve: en el corpus van de 1,8 caracteres por
+    token en una tabla de potencias a 4,7 en un párrafo. Medido contra qwen3.5
+    en 53 fragmentos reales, sumando seis al azar esta cuenta da entre 0,89 y
+    1,16 veces la real (mediana 1,05).
+    """
+    return sum(1 + (len(p) - 1) // 5 if p.isalpha() else 1 for p in _PIECE_RE.findall(text))
 
 
 def format_history(history: list[dict]) -> str:
@@ -480,20 +492,63 @@ class ContractsAgent:
 
     async def generate(self, state: AgentState) -> dict:
         docs = state["relevant_documents"]
+        note = (state.get("selector_note") or "") + (state.get("multi_doc_note") or "")
+        context, history = self._fit_window(
+            docs,
+            self._history_messages(state.get("history", [])),
+            prompts.GENERATE_SYSTEM + prompts.GENERATE_USER + state["question"] + note,
+        )
         messages = [
             SystemMessage(content=prompts.GENERATE_SYSTEM),
-            *self._history_messages(state.get("history", [])),
+            *history,
             HumanMessage(
                 content=prompts.GENERATE_USER.format(
-                    context=format_context(docs),
-                    question=state["question"],
-                    selector_note=(state.get("selector_note") or "")
-                    + (state.get("multi_doc_note") or ""),
+                    context=context, question=state["question"], selector_note=note
                 )
             ),
         ]
         reply = await self.llm_generate.ainvoke(messages)
         return {"answer": strip_ghost_citations(str(reply.content), len(docs))}
+
+    def _fit_window(
+        self, docs: list[RetrievedChunk], history: list, fixed: str
+    ) -> tuple[str, list]:
+        """Contexto e historial que caben en la ventana del modelo local.
+
+        Ollama no rechaza un prompt más largo que `num_ctx`: le corta el
+        principio y responde igual. Con los 16 fragmentos de "compara 8
+        contratos" se evaluaban 4098 tokens de unos 18000: se perdían las
+        reglas del sistema y los 13 primeros fragmentos, y el modelo numeraba
+        desde [1] los tres que le quedaban. La cifra de una empresa salía
+        citando el contrato de otra.
+
+        Primero cede el historial más viejo (el último turno se queda: sin él,
+        "¿y para 2027?" no significa nada) y después el final de cada
+        fragmento. DeepSeek tiene ventana de sobra y no pasa por aquí.
+        """
+        context = format_context(docs)
+        if self.settings.llm_provider != "ollama":
+            return context, history
+        room = self.settings.llm_num_ctx - ANSWER_RESERVE_TOKENS - estimate_tokens(fixed)
+
+        def used(ctx: str) -> int:
+            return estimate_tokens(ctx) + sum(estimate_tokens(str(m.content)) for m in history)
+
+        while len(history) > 2 and used(context) > room:
+            history = history[1:]
+        per_doc = max((len(d.text) for d in docs), default=0)
+        full = per_doc
+        while used(context) > room and per_doc > 200:
+            per_doc = max(int(per_doc * 0.9), 200)
+            context = truncate_context(docs, per_doc * len(docs))
+        if per_doc < full:
+            log.warning(
+                "generate: %d fragmentos recortados a %d caracteres para caber en num_ctx=%d",
+                len(docs),
+                per_doc,
+                self.settings.llm_num_ctx,
+            )
+        return context, history
 
     async def _extract_claims(self, answer: str, n_docs: int) -> list[dict]:
         """Descompone la respuesta en afirmaciones atómicas con su cita."""
