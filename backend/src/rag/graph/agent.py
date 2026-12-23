@@ -91,6 +91,36 @@ def scope_belt(scope: str, question: str) -> str:
     return scope
 
 
+# "el contrato más reciente" o "los 3 contratos más recientes". Con "que" detrás
+# es una comparación ("más antiguo que el de Orygen"), no un superlativo.
+_SUPERLATIVE_RE = re.compile(
+    r"\b(?:contrato|adenda|documento)(s?) mas (?:reciente|nuev[oa]|antigu[oa]|viej[oa])s?\b"
+    r"(?! que\b)"
+)
+_NEWEST_RE = re.compile(r"\bmas (?:reciente|nuev[oa])s?\b")
+_OLDEST_RE = re.compile(r"\bmas (?:antigu[oa]|viej[oa])s?\b")
+
+
+def order_belt(orden: object, question: str, num_docs: int | None) -> str | None:
+    """Pone el orden temporal que el analizador dejó vacío.
+
+    qwen3.5:4b no lo daba nunca: a "¿Cuál es la potencia contratada en el
+    contrato más reciente?", la primera sugerencia de la interfaz, la búsqueda
+    traía seis contratos parecidos en vez del último. No corrige un orden que el
+    modelo sí dio, y se abstiene cuando la pregunta no fija qué documentos son:
+    los dos extremos a la vez, un plural sin cantidad o un singular dentro de
+    una comparación de varios.
+    """
+    if orden in ("mas_reciente", "mas_antiguo"):
+        return str(orden)
+    q = normalize_text_filter(question)
+    m = _SUPERLATIVE_RE.search(q)
+    newest, oldest = bool(_NEWEST_RE.search(q)), bool(_OLDEST_RE.search(q))
+    if not m or newest == oldest or bool(m.group(1)) != bool(num_docs):
+        return None
+    return "mas_reciente" if newest else "mas_antiguo"
+
+
 def parse_json_reply(text: str) -> dict:
     """Parser tolerante para respuestas JSON de modelos chicos."""
     text = text.strip()
@@ -325,8 +355,8 @@ class ContractsAgent:
         # (respetando los filtros) y se acota el retrieval a ese documento.
         resolved_doc = None
         selector_note = None
-        orden = data.get("orden")
-        if orden in ("mas_reciente", "mas_antiguo") and "tipo" not in filters:
+        orden = order_belt(data.get("orden"), question, num_docs)
+        if orden and "tipo" not in filters:
             # Cinturón determinista sobre la guía del prompt: "el CONTRATO más
             # reciente" debe resolver un contrato, no la adenda más nueva.
             # \bcontrato\b no matchea "contratada" (palabra distinta).
@@ -337,7 +367,7 @@ class ContractsAgent:
                 filters["tipo"] = "contrato"
             elif pide_adenda and not pide_contrato:
                 filters["tipo"] = "adenda"
-        if scope == "contratos" and orden in ("mas_reciente", "mas_antiguo"):
+        if scope == "contratos" and orden:
             extreme_docs = await asyncio.to_thread(
                 lambda: self.store.find_extreme_docs(
                     filters or None, latest=orden == "mas_reciente", n=num_docs or 1

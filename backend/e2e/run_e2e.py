@@ -984,6 +984,16 @@ def scenario(workdir: Path, checks: Checks, obs: dict, transcript: list) -> None
             str(out["error"] or [x.get("doc_id") for x in end.get("sources") or []]),
         )
         checks.add("reciente.responde_su_cifra", number_in(answer, mw, "MW"), answer)
+
+        q8 = "Dame la potencia contratada de los 2 contratos más antiguos."
+        out = chat(q8, port=FAULT_API_PORT)
+        transcript.append({"id": "mas_antiguos", "question": q8, **out})
+        end = out["end"] or {}
+        checks.add(
+            "antiguos.solo_fuentes_de_los_dos_primeros",
+            {x.get("usuario_libre") for x in end.get("sources") or []} == set(list(COMPARADOS)[:2]),
+            str(out["error"] or [x.get("doc_id") for x in end.get("sources") or []]),
+        )
     finally:
         stop(api)
 
