@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { ChatMessage, SourceRef } from "../types";
 import { Markdown } from "./Markdown";
 
@@ -9,7 +10,9 @@ interface Props {
   onShowSources: (sources: SourceRef[]) => void;
 }
 
-export function Message({ message, onCite, onShowSources }: Props) {
+/** Con memo: sin él, cada token y cada tecla volvían a parsear el Markdown de
+ *  toda la conversación. */
+export const Message = memo(function Message({ message, onCite, onShowSources }: Props) {
   if (message.role === "user") {
     return <div className="msg msg-user">{message.content}</div>;
   }
@@ -120,4 +123,4 @@ export function Message({ message, onCite, onShowSources }: Props) {
       )}
     </div>
   );
-}
+});

@@ -59,6 +59,8 @@ export default function App() {
     setPanelOpen(true);
   }, []);
 
+  const closePanel = useCallback(() => setPanelOpen(false), []);
+
   const onCite = useCallback((s: SourceRef, sources: SourceRef[]) => {
     // El panel pasa a mostrar las fuentes del MENSAJE citado (cada respuesta
     // conserva las suyas); el scroll espera al re-render del panel.
@@ -354,7 +356,7 @@ export default function App() {
           <SourcesPanel
             sources={panelSources}
             highlighted={highlighted}
-            onClose={() => setPanelOpen(false)}
+            onClose={closePanel}
           />
         )}
       </main>

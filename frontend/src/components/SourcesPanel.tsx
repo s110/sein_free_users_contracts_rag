@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { SourceRef } from "../types";
 import { Markdown } from "./Markdown";
 
@@ -25,7 +26,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function SourcesPanel({ sources, highlighted, onClose }: Props) {
+export const SourcesPanel = memo(function SourcesPanel({ sources, highlighted, onClose }: Props) {
   if (sources.length === 0) return null;
   return (
     <aside className="sources-panel">
@@ -110,4 +111,4 @@ export function SourcesPanel({ sources, highlighted, onClose }: Props) {
       </div>
     </aside>
   );
-}
+});
