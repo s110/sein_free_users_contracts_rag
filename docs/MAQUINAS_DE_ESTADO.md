@@ -21,7 +21,8 @@ recursos que dos procesos leen y escriben. Comprobé cada referencia
 **Estado tras los arreglos.** Una segunda pasada arregló parte de los
 riesgos. Cada riesgo arreglado lleva la marca **Arreglado** con su commit. Las
 referencias `ruta:línea` describen el código después de esos commits. Los
-riesgos sin marca siguen abiertos; la sección final explica por qué.
+riesgos sin marca siguen abiertos; la sección final explica por qué. Una
+tercera pasada reprodujo cada fallo antes de arreglarlo.
 
 **Convención de riesgos.**
 
@@ -40,12 +41,12 @@ Las secciones van de mayor a menor importancia.
 | 3 | Bucle agéntico y resultado de la respuesta | `TypedDict` parcial: `scope`, `no_context`, `grounded`, `claims_total` | `backend/src/rag/graph/agent.py` | Rechazo y Sin verificar comparten campos en el evento `end` (`no_context` ya sale con `grounded: null`) |
 | 4 | Veredicto por afirmación del verificador | Listas de `(estado, motivo)` por afirmación en dos rondas | `backend/src/rag/graph/agent.py` | Precedencia Sustentada sobre Refutada (el tope de 25 ya se informa) |
 | 5 | Protocolo SSE de `/api/chat` | Orden de eventos de LangGraph, flag `sources_sent`, dict `final` | `backend/src/rag/api/main.py` | `final` duplica el estado del grafo (la cuota ya se devuelve si el agente falla) |
-| 6 | Mensaje del asistente en el frontend | Campos opcionales de `ChatMessage` | `frontend/src/App.tsx` | El paso del agente se oculta al llegar el texto (la respuesta detenida ya se marca) |
+| 6 | Mensaje del asistente en el frontend | Campos opcionales de `ChatMessage` | `frontend/src/App.tsx` | El paso del agente se oculta al llegar el texto (la respuesta detenida ya se marca y el historial ya respeta los topes) |
 | 7 | Cadena SLURM de lectura y verificación | Filas sin `error` en dos JSONL, sucesor en la cola | `tools/figuras/figuras_job.slurm` | Sucesor congelado con el `.slurm` del `sbatch` (el estado terminal ya existe) |
 | 8 | Estado de una página en el pipeline de figuras | Presencia de `.jpg`, filas JSONL, cabecera en el `.md` | `tools/figuras/prep_figuras.py`, `extraer_figuras.py` | Dos lecturas de una clave comparten la verificación de la vieja (el worklist ya no pierde filas) |
 | 9 | Fusión en el vault por oleadas | El propio texto del `.md` (cabeceras y marcadores) | `tools/figuras/fusionar_figuras.py` | Bloques de formato viejo sin salida salvo el cierre |
 | 10 | Procedencia de las lecturas en el chunker | Variables locales `activa` y `ultima` | `backend/src/rag/ingestion/chunker.py` | Bloque sin cierre marca el resto del documento como lectura de máquina |
-| 11 | Esquema de puntos y colección en Qdrant | Presencia de `*_norm`, grafía de `tipo`, dimensión fija | `backend/src/rag/ingestion/indexer.py` | Cambio de embedder sin registro; backfill sin llamador |
+| 11 | Esquema de puntos y colección en Qdrant | Presencia de `*_norm`, grafía de `tipo`, dimensión fija | `backend/src/rag/ingestion/indexer.py` | Cambio de embedder de la misma dimensión sin registro; backfill sin llamador |
 | 12 | Cuota diaria por IP | Filas `(ip, day, count)` en SQLite | `backend/src/rag/api/quota.py` | Sana; un corte o Detener siguen consumiendo el intento, por diseño |
 | 13 | Salud del servicio | Dict `out` con `status` y un campo por componente | `backend/src/rag/api/main.py` | No prueba DeepSeek (la colección ausente ya se informa aparte) |
 | 14 | Bucles de reintento | Contador `attempt` / `intento` | `embedder.py`, `extraer_figuras.py` | Sanos en el proceso; entre procesos los acota la cadena SLURM (ver 7) |
@@ -59,17 +60,17 @@ vault se salta, se reindexa, falla o se purga.
 
 **Dónde.**
 
-- `backend/src/rag/ingestion/indexer.py:262` `ingest_vault`.
-- `indexer.py:283` lee `existing` (doc_id a `source_hash`) desde Qdrant, también con `--force`.
-- `indexer.py:292-310` un documento ilegible (`OSError`) cuenta como fallido y como visto (`indexer.py:294-301`); un documento vacío cuenta como fallido y no como visto (`indexer.py:302-310`).
-- `indexer.py:317-323` condición de salto.
-- `indexer.py:337-340` embeber, borrar la versión vieja y hacer upsert.
-- `indexer.py:368-376` aviso de los doc_id de `--reindexar-lista` que no están en el vault.
-- `indexer.py:378` cálculo de `stale`; `indexer.py:383-426` `_purge_stale` con sus frenos.
+- `backend/src/rag/ingestion/indexer.py:279` `ingest_vault`.
+- `indexer.py:300` lee `existing` (doc_id a `source_hash`) desde Qdrant, también con `--force`.
+- `indexer.py:309-327` un documento ilegible (`OSError`) cuenta como fallido y como visto (`indexer.py:311-318`); un documento vacío cuenta como fallido y no como visto (`indexer.py:319-327`).
+- `indexer.py:339-345` condición de salto.
+- `indexer.py:365-368` embeber, borrar la versión vieja y hacer upsert.
+- `indexer.py:396-404` aviso de los doc_id de `--reindexar-lista` que no están en el vault.
+- `indexer.py:406` cálculo de `stale`; `indexer.py:411-454` `_purge_stale` con sus frenos.
 - `indexer.py:64-66` `IngestStats.ok`.
-- `backend/src/rag/ingestion/loader.py:67-77` `read_document` lanza `OSError` si no lee el fichero y `EmptyDocumentError` si el cuerpo está vacío; `loader.py:55-64` `load_document` devuelve `None` en los dos casos; `loader.py:79-85` hash de respaldo sin `source_hash`.
+- `backend/src/rag/ingestion/loader.py:87-97` `read_document` lanza `OSError` si no lee el fichero y `EmptyDocumentError` si el cuerpo está vacío; `loader.py:75-84` `load_document` devuelve `None` en los dos casos; `loader.py:99-105` hash de respaldo sin `source_hash`.
 - `backend/src/rag/ingestion/chunker.py:44-45` id `uuid5(doc_id|source_hash|i)`.
-- `backend/src/rag/ingestion/cli.py:79` `--allow-purge` sube el umbral a 1.0; `cli.py:98` código de salida.
+- `backend/src/rag/ingestion/cli.py:79` `--allow-purge` sube el umbral a 1.0; `cli.py:101` código de salida.
 
 **Codificación.** No hay campo de estado. El estado de un documento es la
 relación entre tres hechos: el `.md` existe y tiene cuerpo, el mapa `existing`
@@ -118,25 +119,29 @@ stateDiagram-v2
 
 **Invariantes.**
 
-- Una sola generación por doc_id. Se cumple: el borrado por doc_id va antes del upsert (`indexer.py:338-340`) y `existing` se consulta siempre (`indexer.py:283`).
-- Embeber antes de borrar (`indexer.py:337`). Se cumple: un fallo del embedder deja la versión vieja.
-- Un documento presente pero ilegible no se purga (`indexer.py:300`). Se cumple.
-- Un documento vaciado no conserva su versión vieja (`indexer.py:302-310`). Se cumple, con los frenos de purga.
-- Frenos de purga: vault vacío (`indexer.py:401`) y ratio (`indexer.py:410-411`). Se cumplen. `--allow-purge` no salta el freno del vault vacío.
+- Una sola generación por doc_id. Se cumple: el borrado por doc_id va antes del upsert (`indexer.py:366-368`) y `existing` se consulta siempre (`indexer.py:300`).
+- Embeber antes de borrar (`indexer.py:365`). Se cumple: un fallo del embedder deja la versión vieja.
+- Un documento presente pero ilegible no se purga (`indexer.py:317`). Se cumple.
+- Un documento vaciado no conserva su versión vieja (`indexer.py:319-327`). Se cumple, con los frenos de purga.
+- Frenos de purga: vault vacío (`indexer.py:429`) y ratio (`indexer.py:438-439`). Se cumplen. `--allow-purge` no salta el freno del vault vacío.
 - Ids deterministas (`chunker.py:44-45`). Se cumple.
 - `source_hash` describe el contenido del `.md`. **No se cumple**: es el hash del PDF. Ver máquina 2.
 
 **Riesgos.**
 
-1. *verificado*. Ventana de ausencia. Entre el borrado con `wait=True` (`indexer.py:339`) y el upsert (`indexer.py:340`) el documento no existe para la API. Con `--force` la ventana se repite una vez por documento. Una consulta en ese momento no ve el documento, y `find_extreme_docs` (`backend/src/rag/retrieval/store.py:265`) puede elegir otro como "el más reciente".
-2. *verificado*. Estado Zombi. Un documento indexado cuyo `.md` queda vacío conservaba su versión vieja sin límite de tiempo, porque se marcaba como visto. Cada corrida sale con 1. El E2E probaba solo un vacío nuevo (`backend/e2e/run_e2e.py:476-494`), sin versión previa.
-   **Arreglado** (commit `3da35b2`): un `.md` vaciado ya no cuenta como visto y su versión entra en la purga con los mismos frenos; el E2E lo prueba (`run_e2e.py:695-715`). La corrida sigue saliendo con 1 mientras el fichero esté vacío, como pide el E2E para cualquier documento vacío.
+1. *verificado*. Ventana de ausencia. Entre el borrado con `wait=True` (`indexer.py:367`) y el upsert (`indexer.py:368`) el documento no existe para la API. Con `--force` la ventana se repite una vez por documento. Una consulta en ese momento no ve el documento, y `find_extreme_docs` (`backend/src/rag/retrieval/store.py:265`) puede elegir otro como "el más reciente".
+2. *verificado*. Estado Zombi. Un documento indexado cuyo `.md` queda vacío conservaba su versión vieja sin límite de tiempo, porque se marcaba como visto. Cada corrida sale con 1. El E2E probaba solo un vacío nuevo (`backend/e2e/run_e2e.py:555-573`), sin versión previa.
+   **Arreglado** (commit `3da35b2`): un `.md` vaciado ya no cuenta como visto y su versión entra en la purga con los mismos frenos; el E2E lo prueba (`run_e2e.py:818-838`). La corrida sigue saliendo con 1 mientras el fichero esté vacío, como pide el E2E para cualquier documento vacío.
 3. *verificado*. Renombrado masivo. Si cambian más de la mitad de los doc_id (por ejemplo, al reorganizar carpetas), las versiones nuevas se indexan dentro del bucle y la purga posterior se retiene. El índice queda con dos copias de cada contrato bajo doc_id distintos. El código de salida 1 avisa, pero el retrieval ya sirve duplicados.
 4. *hipótesis*. Caída a mitad de upsert. Si Qdrant aplica solo parte de los puntos, `existing` ya muestra el hash nuevo y la siguiente corrida salta el documento incompleto. El código no compara el número de chunks. Una caída o una excepción entre borrado y upsert sí se repara sola: el documento sale de `existing` y vuelve como Nuevo en la siguiente corrida. Hasta entonces (30 min con launchd) el documento falta en el índice.
 5. *hipótesis*. Corridas concurrentes. No hay cerrojo. launchd lanza la ingesta cada 30 min (`docs/DEPLOYMENT.md`) y `aplicar_oleada.sh` lanza otra `docker compose run`. Con el mismo vault convergen por los ids deterministas. Con un vault que cambia en medio (rsync), el resultado depende del orden.
-6. *verificado*. El manifiesto solo registra `indexed` y `failed` (`indexer.py:350`, `indexer.py:363`). Saltos, purgas y purgas retenidas no dejan línea. Ningún código lee el manifiesto.
-7. *verificado*. Un doc_id de `--reindexar-lista` que no existe en el vault se ignoraba sin aviso (`cli.py:55-60`, `indexer.py:317-320`).
-   **Arreglado** (commit `3da35b2`): la ingesta registra un WARNING con los doc_id de la lista que no están en el vault (`indexer.py:368-376`).
+6. *verificado*. El manifiesto solo registra `indexed` y `failed` (`indexer.py:378`, `indexer.py:391`). Saltos, purgas y purgas retenidas no dejan línea. Ningún código lee el manifiesto.
+7. *verificado*. Un doc_id de `--reindexar-lista` que no existe en el vault se ignoraba sin aviso (`cli.py:55-60`, `indexer.py:339-342`).
+   **Arreglado** (commit `3da35b2`): la ingesta registra un WARNING con los doc_id de la lista que no están en el vault (`indexer.py:396-404`).
+8. *verificado*. Un frontmatter que PyYAML no puede construir abortaba la corrida entera: `fecha_suscripcion: 2024-02-30` lanza `ValueError`, que no es `YAMLError`, y `tags: 2024` lanzaba `TypeError`. Los documentos que venían detrás no se indexaban, en ninguna corrida.
+   **Arreglado** (commit `b6113a3`): la fecha imposible queda como texto, y cualquier otro fallo de lectura cuenta como Ilegible y no detiene el bucle.
+9. *verificado*. Un `.md` que solo conserva cabeceras tiene cuerpo pero ningún fragmento. Contaba como visto, así que su versión vieja seguía en el índice sin límite de tiempo.
+   **Arreglado** (commit `b6113a3`): sigue la transición de Vaciado.
 
 ---
 
@@ -148,11 +153,11 @@ stateDiagram-v2
 **Dónde.**
 
 - `tools/figuras/fusionar_figuras.py:283-287` escritura del `.md` en Khipu.
-- `fusionar_figuras.py:406-416` listas `docs_a_reindexar.txt` y `docs_con_figura.txt`.
+- `fusionar_figuras.py:411-421` listas `docs_a_reindexar.txt` y `docs_con_figura.txt`.
 - `fusionar_figuras.py:85-99` sello `figuras_leidas` en el frontmatter.
 - `tools/figuras/aplicar_oleada.sh:21` `pipefail`; `:32-38` fusión; `:48-52` rsync; `:60-81` elección de la lista; `:89-92` reindexado; `:96` verificación.
 - `tools/figuras/cierre.sh:15` `pipefail`; `:36-45` comprobación del respaldo y restauración; `:50-56` fusión; `:68-70` reconstrucción del backend; `:79-92` reindexado por sello y por la lista de la fusión.
-- `backend/src/rag/ingestion/indexer.py:317-323` salto por hash; `indexer.py:215-240` payload sin hash del `.md` ni sello.
+- `backend/src/rag/ingestion/indexer.py:339-345` salto por hash; `indexer.py:232-257` payload sin hash del `.md` ni sello.
 
 **Codificación.** No existe un registro central. El estado se reparte entre el
 `.md` de Khipu, su copia en el Mac (un rsync externo cada 2 h, según
@@ -190,16 +195,16 @@ stateDiagram-v2
 
 **Invariante.** El índice refleja el vault. **No se cumple de forma
 automática**: la ingesta normal salta el documento porque el hash del PDF no
-cambió (`indexer.py:317-323`). Solo `--reindexar-lista` o `--force` mueven el
+cambió (`indexer.py:339-345`). Solo `--reindexar-lista` o `--force` mueven el
 documento al índice.
 
 **Riesgos.**
 
 1. *verificado*. El fallo del reindexado se ocultaba. `aplicar_oleada.sh` y `cierre.sh` pasan la ingesta por `| tail`. Con zsh y sin `pipefail`, el estado de la tubería era el de `tail`. El propio script describe este fallo para rsync (`aplicar_oleada.sh:44-47`) y lo repetía con la ingesta. El código de salida final era el de `verificar_enriquecimiento.py`, que mira el vault y no el índice.
    **Arreglado** (commit `7bfe817`): los dos scripts usan `set -uo pipefail`, y un fallo de la ingesta o del build corta el script con 1 (`aplicar_oleada.sh:89-92`, `cierre.sh:68-70`, `cierre.sh:89-92`).
-2. *verificado*. Los documentos que solo pierden marcadores quedan en P. `docs_a_reindexar.txt` se calcula contra el vault actual (`fusionar_figuras.py:283`, `:406-408`). En la oleada siguiente ese documento ya no cambia y no aparece. El modo `sello` tampoco lo incluye, porque no lleva sello. El índice conservaba los `![image](url)` alucinados de esos documentos hasta un `--force`.
+2. *verificado*. Los documentos que solo pierden marcadores quedan en P. `docs_a_reindexar.txt` se calcula contra el vault actual (`fusionar_figuras.py:283`, `:411-413`). En la oleada siguiente ese documento ya no cambia y no aparece. El modo `sello` tampoco lo incluye, porque no lleva sello. El índice conservaba los `![image](url)` alucinados de esos documentos hasta un `--force`.
    **Arreglado** (commit `7bfe817`): el cierre reindexa también la lista `docs_a_reindexar.txt` de su propia fusión, que parte del vault virgen y nombra todo documento cambiado (`cierre.sh:79-85`). Entre oleadas el documento sigue en P hasta el cierre.
-3. *verificado*. Ningún proceso responde a la pregunta "qué versión del `.md` tiene el índice". El payload no guarda un hash del `.md` ni el sello (`indexer.py:215-240`).
+3. *verificado*. Ningún proceso responde a la pregunta "qué versión del `.md` tiene el índice". El payload no guarda un hash del `.md` ni el sello (`indexer.py:232-257`).
 4. *hipótesis*. `cierre.sh:36` restaura el respaldo más antiguo. Si el OCR reescribió un documento después del respaldo, el cierre lo devuelve a la versión anterior con su `source_hash` anterior. La ingesta normal lo ve Cambiado y reindexa el contrato viejo. Los PDF del registro no se editan en operación normal (`docs/FIGURAS.md`, "Qué sobrevive a qué"), así que la probabilidad es baja.
 5. *hipótesis*. Ventana del cierre. Entre la restauración (`cierre.sh:45`) y la fusión (`cierre.sh:50-56`) el vault de Khipu está virgen. Si el rsync periódico corre en ese momento, el Mac recibe el vault virgen. La ingesta periódica salta por hash. Un reindexado manual en esa ventana indexaría la versión virgen.
 6. *verificado*. `cierre.sh:68-70` reconstruye y reinicia el backend. Esa acción corta cualquier stream SSE en curso.
@@ -215,12 +220,12 @@ reformulación, generación y verificación, o cortarla antes.
 
 **Dónde.**
 
-- `backend/src/rag/graph/agent.py:739-767` construcción del grafo.
-- `agent.py:276-379` `analyze`; `agent.py:293` cinturón de alcance; `agent.py:298` filtros de la UI sobre los extraídos; `agent.py:328-363` selector temporal.
-- `agent.py:381-429` `retrieve` con dos modos y dos reintentos sin filtros (`agent.py:394-398`, `agent.py:419-428`).
-- `agent.py:431-463` `grade`; `agent.py:433` omite el grading en modo multi-documento; `agent.py:456` fallback permisivo.
-- `agent.py:465-479` `rewrite`; `agent.py:709-715` `after_grade`.
-- `agent.py:696-705` `no_context`; `agent.py:728-737` `refuse`.
+- `backend/src/rag/graph/agent.py:794-822` construcción del grafo.
+- `agent.py:288-391` `analyze`; `agent.py:305` cinturón de alcance; `agent.py:310` filtros de la UI sobre los extraídos; `agent.py:340-375` selector temporal.
+- `agent.py:393-441` `retrieve` con dos modos y dos reintentos sin filtros (`agent.py:406-410`, `agent.py:431-440`).
+- `agent.py:443-475` `grade`; `agent.py:445` omite el grading en modo multi-documento; `agent.py:468` fallback permisivo.
+- `agent.py:477-491` `rewrite`; `agent.py:764-770` `after_grade`.
+- `agent.py:751-760` `no_context`; `agent.py:783-792` `refuse`.
 - `backend/src/rag/graph/state.py:10-37` `AgentState`, `TypedDict` con `total=False`.
 - `backend/src/rag/config.py:74` `max_query_rewrites = 2`.
 
@@ -265,19 +270,21 @@ Resultados terminales, tal como llegan en el evento `end`:
 
 **Invariantes.**
 
-- El bucle termina. Se cumple: `after_grade` corta en `max_query_rewrites` (`agent.py:712`).
-- Los filtros de la UI mandan y nunca se relajan. Se cumple: `agent.py:298`, `agent.py:394`, `agent.py:421-423`.
-- El grading ante una respuesta ilegible del modelo deja pasar el fragmento (`agent.py:456`). Se cumple.
+- El bucle termina. Se cumple: `after_grade` corta en `max_query_rewrites` (`agent.py:767`).
+- Los filtros de la UI mandan y nunca se relajan. Se cumple: `agent.py:310`, `agent.py:406`, `agent.py:433-435`.
+- El grading ante una respuesta ilegible del modelo deja pasar el fragmento (`agent.py:468`). Se cumple.
 
 **Riesgos.**
 
 1. *verificado*. `no_context` devolvía `grounded: true`. El frontend lo filtraba porque exige `total > 0` para la insignia (`frontend/src/components/Message.tsx:49`). `backend/eval/run_eval.py:56` suma `bool(grounded)`: cada "no está en el índice" contaba como respuesta fundamentada. El grounded rate subía cuando el retrieval empeoraba.
-   **Arreglado** (commit `03c57b3`): `no_context` devuelve `grounded: None` (`agent.py:704`), y el eval deja de contarlo como fundamentado.
+   **Arreglado** (commit `03c57b3`): `no_context` devuelve `grounded: None` (`agent.py:759`), y el eval deja de contarlo como fundamentado.
 2. *verificado*. Rechazo y Sin verificar tienen la misma combinación de campos. Solo el texto de la respuesta los separa. Un cliente distinto del frontend no puede saber que la verificación no corrió.
-3. *verificado*. Con filtros de la UI que dejan cero resultados, `rewrite` cambia solo `search_query` (`agent.py:479`). Los filtros siguen. El agente gasta dos reformulaciones y dos búsquedas antes de Sin contexto. Esto ocurre con los puntos legados sin `*_norm` (máquina 11).
-4. *verificado* el mecanismo, *hipótesis* el disparador. En modo multi-documento con selector temporal, el reintento sin filtros (`agent.py:394-398`) no comprueba si los `doc_id` vienen del selector. Si la búsqueda acotada devolviera vacío, el generador recibiría una `selector_note` que nombra N documentos y un contexto de otros. La búsqueda densa con filtro casi siempre devuelve puntos, así que el caso es raro.
-5. *verificado*. No hay reintento ni fallback entre modelos o proveedores. El proveedor se fija al construir el agente (`backend/src/rag/llm.py:23`, `llm.py:41`). Solo `verify` atrapa excepciones (`agent.py:588`, `agent.py:619`). Un fallo en cualquier otro nodo termina en Error.
+3. *verificado*. Con filtros de la UI que dejan cero resultados, `rewrite` cambia solo `search_query` (`agent.py:491`). Los filtros siguen. El agente gasta dos reformulaciones y dos búsquedas antes de Sin contexto. Esto ocurre con los puntos legados sin `*_norm` (máquina 11).
+4. *verificado* el mecanismo, *hipótesis* el disparador. En modo multi-documento con selector temporal, el reintento sin filtros (`agent.py:406-410`) no comprueba si los `doc_id` vienen del selector. Si la búsqueda acotada devolviera vacío, el generador recibiría una `selector_note` que nombra N documentos y un contexto de otros. La búsqueda densa con filtro casi siempre devuelve puntos, así que el caso es raro.
+5. *verificado*. No hay reintento ni fallback entre modelos o proveedores. El proveedor se fija al construir el agente (`backend/src/rag/llm.py:23`, `llm.py:41`). Solo `verify` atrapa excepciones (`agent.py:643`, `agent.py:674`). Un fallo en cualquier otro nodo termina en Error.
 6. *verificado*. La búsqueda léxica cae a solo densa sin señal (`backend/src/rag/retrieval/store.py:249-251`). El modo degradado solo aparece como WARNING en el log. El agente, la API y el usuario no lo ven.
+7. *verificado*. Con el modelo local, un prompt más largo que `num_ctx` no falla: Ollama le corta el principio. En modo multi-documento se perdían las reglas del sistema y los primeros fragmentos, y el modelo numeraba desde `[1]` los que le quedaban. `end.sources` seguía con la numeración completa, así que cada cita apuntaba al contrato de otra empresa.
+   **Arreglado** (commit `c253096`): `_fit_window` recorta el historial más viejo y el final de cada fragmento hasta que el prompt cabe, y deja un WARNING en el log. El E2E lo prueba con ocho contratos.
 
 ---
 
@@ -288,9 +295,9 @@ que cita y resumir el resultado en `grounded`.
 
 **Dónde.**
 
-- `backend/src/rag/graph/agent.py:498-525` `_extract_claims`; `agent.py:522` descarta citas fuera de rango.
-- `agent.py:527-563` `_refute`; `agent.py:559` acepta estados de `REFUTE_STATES`.
-- `agent.py:565-694` `verify`: `agent.py:575-592` salidas tempranas; `agent.py:596-597` tope `MAX_CLAIMS` y `claims_unchecked`; `agent.py:603-608` asignación de la única fuente citada; `agent.py:634-651` segunda ronda; `agent.py:653-672` precedencia; `agent.py:674-680` veredicto global.
+- `backend/src/rag/graph/agent.py:553-580` `_extract_claims`; `agent.py:577` descarta citas fuera de rango.
+- `agent.py:582-618` `_refute`; `agent.py:614` acepta estados de `REFUTE_STATES`.
+- `agent.py:620-749` `verify`: `agent.py:630-647` salidas tempranas; `agent.py:651-652` tope `MAX_CLAIMS` y `claims_unchecked`; `agent.py:658-663` asignación de la única fuente citada; `agent.py:689-706` segunda ronda; `agent.py:708-727` precedencia; `agent.py:729-735` veredicto global.
 - `backend/src/rag/graph/prompts.py:243` `CLAIM_STATES`; `prompts.py:247` `REFUTE_STATES`.
 
 **Codificación.** Cada afirmación es un dict `{texto, citas}`. Sus veredictos
@@ -325,17 +332,17 @@ hay documentos, no hay respuesta, el extractor falla o no devuelve nada.
 
 **Invariantes.**
 
-- Lo refutado no se reabre en la segunda ronda (`agent.py:637`). Se cumple.
-- Una cita fuera de rango se descarta (`agent.py:522`). Se cumple.
-- Un fallo del refutador nunca tumba la respuesta (`agent.py:619-624`). Se cumple, y degrada hacia No concluyente.
+- Lo refutado no se reabre en la segunda ronda (`agent.py:692`). Se cumple.
+- Una cita fuera de rango se descarta (`agent.py:577`). Se cumple.
+- Un fallo del refutador nunca tumba la respuesta (`agent.py:674-679`). Se cumple, y degrada hacia No concluyente.
 
 **Riesgos.**
 
 1. *verificado*. Tope silencioso. `raw[:MAX_CLAIMS]` cortaba en 25. Si las 25 primeras se sostenían, `grounded` era `True` y la insignia decía "25 afirmaciones contrastadas". La interfaz no avisaba de las afirmaciones que no se contrastaron.
-   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:596-597`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:67-75`).
-2. *verificado* el mecanismo, *hipótesis* el impacto. Precedencia Sustentada sobre Refutada (`agent.py:666-670`). Una afirmación que un fragmento contradice y otro sostiene termina Sustentada. Si el fragmento que la sostiene es de otro contrato con la misma cifra, la atribución errónea puede pasar.
+   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:651-652`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:67-75`).
+2. *verificado* el mecanismo, *hipótesis* el impacto. Precedencia Sustentada sobre Refutada (`agent.py:721-725`). Una afirmación que un fragmento contradice y otro sostiene termina Sustentada. Si el fragmento que la sostiene es de otro contrato con la misma cifra, la atribución errónea puede pasar.
 3. *verificado*, menor. El refutador podía devolver `sin_cita`. Ese valor se mezclaba con el `sin_cita` del extractor, aunque la afirmación sí tenía cita.
-   **Arreglado** (commit `03c57b3`): `_refute` solo acepta `REFUTE_STATES` (`agent.py:559`, `prompts.py:247`); un `sin_cita` del refutador cuenta como sin veredicto.
+   **Arreglado** (commit `03c57b3`): `_refute` solo acepta `REFUTE_STATES` (`agent.py:614`, `prompts.py:247`); un `sin_cita` del refutador cuenta como sin veredicto.
 4. *verificado*. Sin verificar llegaba al frontend sin ninguna insignia. El usuario no distinguía una respuesta que nadie verificó de una respuesta sin datos.
    **Arreglado** (commit `03c57b3`): una respuesta con fuentes, sin afirmaciones contrastadas y sin `no_context` lleva la marca "Sin verificar" (`Message.tsx:76-85`).
 
@@ -348,10 +355,10 @@ resultado final en un solo stream.
 
 **Dónde.**
 
-- `backend/src/rag/api/main.py:351` ruta con la dependencia `chat_access`; `main.py:185-204` `chat_access` decide quién paga; `main.py:207-224` `consume_quota` cobra; `main.py:354` cobro dentro del handler.
-- `main.py:356-418` `event_stream`: `main.py:365-366` `final` y `sources_sent`; `main.py:371-372` `status`; `main.py:373-381` fusión de salidas y `sources`; `main.py:382-389` `token`; `main.py:390-405` `end`; `main.py:406-418` `error` y devolución del intento.
+- `backend/src/rag/api/main.py:366` ruta con la dependencia `chat_access`; `main.py:202-221` `chat_access` decide quién paga; `main.py:224-241` `consume_quota` cobra; `main.py:369` cobro dentro del handler.
+- `main.py:371-434` `event_stream`: `main.py:380-381` `final` y `sources_sent`; `main.py:386-387` `status`; `main.py:388-396` fusión de salidas y `sources`; `main.py:397-404` `token`; `main.py:405-420` `end`; `main.py:421-434` `error` y devolución del intento.
 - `main.py:40-49` `STEP_LABELS` filtra los nombres de nodo.
-- `frontend/src/api.ts:39-102` lector del stream; `frontend/nginx.conf:94-106` proxy sin buffering.
+- `frontend/src/api.ts:72-143` lector del stream; `frontend/nginx.conf:94-106` proxy sin buffering.
 
 **Codificación.** No hay un tipo para la gramática del stream. El orden sale
 de los eventos `on_chain_start` y `on_chain_end` de LangGraph filtrados por
@@ -394,18 +401,20 @@ stateDiagram-v2
 **Invariantes.**
 
 - Un solo evento terminal (`end` o `error`). Se cumple por la estructura del generador, salvo desconexión o proceso muerto.
-- `sources` como máximo una vez y antes de `generate` (`main.py:377`). Se cumple: un `grade` con fragmentos siempre lleva a `generate`.
-- `end.sources` coincide con `relevant_documents` final (`main.py:397`). Se cumple.
+- `sources` como máximo una vez y antes de `generate` (`main.py:392`). Se cumple: un `grade` con fragmentos siempre lleva a `generate`.
+- `end.sources` coincide con `relevant_documents` final (`main.py:412`). Se cumple.
 
 **Riesgos.**
 
 1. *verificado*. La cuota se consumía antes del stream: `chat_access` corría como dependencia y cobraba antes de validar el cuerpo, así que una petición mal formada (422) también gastaba un intento. Un error del agente, un corte de red o "Detener" no devolvían el intento.
-   **Arreglado** (commit `65c2d78`): el intento se cobra dentro del handler, después de validar el cuerpo (`main.py:354`), y un error del agente lo devuelve (`main.py:410-414`, `quota.py:95-102`). Un corte de red o "Detener" siguen contando a propósito: devolverlos permitiría preguntas gratis abandonándolas a medias.
-2. *hipótesis*. Desconexión del cliente. Starlette cancela el generador. `except Exception` (`main.py:406`) no atrapa la cancelación, así que no se emite `error` y la cancelación llega a la llamada httpx en curso. Las búsquedas que corren en `asyncio.to_thread` (`agent.py:379-427`) terminan en su hilo. Si Ollama detiene la generación al cerrarse la conexión depende de Ollama.
-3. *verificado*. `final` duplica el estado del grafo (`main.py:376`). Hoy funciona porque cada nodo devuelve un parche plano sin reducers. Si un nodo futuro usa un reducer de lista, o un sub-runnable lleva el nombre de un paso, `final` diverge del estado real sin ningún error.
-4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:496`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:138-152`). El usuario ve desaparecer una cita.
+   **Arreglado** (commit `65c2d78`): el intento se cobra dentro del handler, después de validar el cuerpo (`main.py:369`), y un error del agente lo devuelve (`main.py:425-430`, `quota.py:95-103`). Un corte de red o "Detener" siguen contando a propósito: devolverlos permitiría preguntas gratis abandonándolas a medias.
+2. *hipótesis*. Desconexión del cliente. Starlette cancela el generador. `except Exception` (`main.py:421`) no atrapa la cancelación, así que no se emite `error` y la cancelación llega a la llamada httpx en curso. Las búsquedas que corren en `asyncio.to_thread` (`agent.py:391-439`) terminan en su hilo. Si Ollama detiene la generación al cerrarse la conexión depende de Ollama.
+3. *verificado*. `final` duplica el estado del grafo (`main.py:391`). Hoy funciona porque cada nodo devuelve un parche plano sin reducers. Si un nodo futuro usa un reducer de lista, o un sub-runnable lleva el nombre de un paso, `final` diverge del estado real sin ningún error.
+4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:511`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:138-152`). El usuario ve desaparecer una cita.
 5. *verificado*. El lector del frontend descartaba en silencio cualquier excepción del manejador de eventos, además de los frames corruptos: el `try` envolvía `onEvent(JSON.parse(...))`.
-   **Arreglado** (commit `d1a4160`): el `try` envuelve solo `JSON.parse`, y una excepción del manejador llega al `catch` de `send` como error visible (`frontend/src/api.ts:90-99`).
+   **Arreglado** (commit `d1a4160`): el `try` envuelve solo `JSON.parse`, y una excepción del manejador llega al `catch` de `send` como error visible (`frontend/src/api.ts:128-140`).
+6. *verificado*. El evento `error` devolvía el intento, pero la cabecera `X-Quota-Remaining` ya había salido con el intento cobrado. La interfaz decía "Agotaste tus preguntas de hoy" con una pregunta disponible.
+   **Arreglado** (commit `2b34c98`): `error` lleva `quota_remaining` cuando hubo devolución.
 
 ---
 
@@ -473,6 +482,8 @@ stateDiagram-v2
    **Arreglado** (commit `d1a4160`): la pregunta sale del historial junto con su respuesta fallida (`App.tsx:86-94`).
 3. *verificado*, menor. El paso del agente se oculta en cuanto hay texto (`Message.tsx:24`). Durante `verify` el usuario ve el cursor y ningún indicador del paso.
 4. *verificado*, sin impacto. `nuevaConversacion` con un stream activo vacía la lista y aborta. El `catch` posterior llama a `updateLast` sobre una lista vacía y escribe el índice `-1`. React lo ignora.
+5. *verificado*. Estado sin salida. `ChatRequest` admite 50 mensajes de 8000 caracteres. A partir de la pregunta 27, o después de una respuesta más larga que ese tope, cada pregunta recibía un 422. El historial solo crece, así que el error se repetía hasta vaciar la conversación.
+   **Arreglado** (commit `8ab4a71`): `api.ts` envía los últimos 50 mensajes y recorta cada uno a 8000 caracteres.
 
 ---
 
@@ -593,7 +604,7 @@ marcadores falsos, de forma repetible mientras la extracción avanza.
 
 - `tools/figuras/fusionar_figuras.py:34-37` `YA_INSERTADO_RE`.
 - `fusionar_figuras.py:211-297` `procesar_documento`: `:229-230` página ya insertada; `:237-238` variables `ya_insertado` y `pendiente`; `:240-250` bloque al cerrar la página; `:253-272` recorrido por líneas; `:285-287` escritura atómica por fichero.
-- `fusionar_figuras.py:354-370` respaldo único del vault virgen.
+- `fusionar_figuras.py:354-375` respaldo único del vault virgen.
 - `tools/figuras/README.md:72-80` motivo del cierre.
 
 **Codificación.** El propio texto del `.md` es el estado. La cabecera
@@ -629,6 +640,8 @@ stateDiagram-v2
 1. *verificado*. Un bloque de formato viejo no tiene salida dentro de las oleadas. La fusión lo salta (`fusionar_figuras.py:229-230`) aunque cambie el formato. Solo `cierre.sh` lo rehace. Mientras tanto el chunker trata el bloque sin cierre como abierto hasta el final del documento (máquina 10).
 2. *verificado*. Si la primera fusión con `--aplicar` corre con un `--salida` nuevo, o alguien limpia ese directorio, el respaldo "virgen" ya está enriquecido. `cierre.sh` restauraba el respaldo más antiguo sin comprobarlo; solo imprimía cuántos documentos llevan sello (`cierre.sh:46`).
    **Arreglado** (commit `7bfe817`): el cierre cuenta los documentos con sello dentro del respaldo antes de extraerlo y sale con 1 si hay alguno (`cierre.sh:41-44`).
+3. *verificado*. Una fusión muerta mientras escribía el respaldo dejaba un tar truncado. La pasada siguiente lo aceptaba como el vault virgen y empezaba a modificar el vault, sin otro respaldo del que volver.
+   **Arreglado** (commit `0364682`): el tar se escribe con otro nombre y se renombra al terminar.
 
 ---
 
@@ -679,11 +692,11 @@ compatibles con lo que espera el retrieval.
 
 **Dónde.**
 
-- `backend/src/rag/ingestion/indexer.py:69-86` `ensure_collection`; `indexer.py:78` solo crea si falta; `indexer.py:276-277` dimensión del embedder.
-- `indexer.py:88-128` índices de payload; `indexer.py:130-180` `backfill_norm_fields`; `indexer.py:215-240` payload con `tipo` en minúsculas y espejos `*_norm`.
+- `backend/src/rag/ingestion/indexer.py:73-103` `ensure_collection`; `indexer.py:84` solo crea si falta; `indexer.py:293-294` dimensión del embedder.
+- `indexer.py:105-145` índices de payload; `indexer.py:147-197` `backfill_norm_fields`; `indexer.py:232-257` payload con `tipo` en minúsculas y espejos `*_norm`.
 - `backend/src/rag/retrieval/store.py:37-69` filtros: `*_norm` (`store.py:44-53`) y doble grafía de `tipo` (`store.py:59-66`).
 - `backend/src/rag/config.py:37` modelo de embeddings.
-- `backend/src/rag/api/main.py:278-311` health.
+- `backend/src/rag/api/main.py:293-326` health.
 
 **Codificación.** No hay campo de versión. La versión de cada punto se infiere
 de la presencia de `*_norm` y de la grafía de `tipo`. La dimensión de la
@@ -713,10 +726,11 @@ stateDiagram-v2
 
 **Riesgos.**
 
-1. *verificado* el código, *hipótesis* la existencia de puntos legados. `backfill_norm_fields` (`indexer.py:130`) no tiene llamador en el repositorio. Un punto legado solo pasa a Actual si su documento se reindexa. Los filtros por razón social y suministrador buscan en `*_norm` (`store.py:44-53`) y no encuentran esos puntos. Con filtro de la UI no hay reintento sin filtro, y la pregunta termina en Sin contexto. El comentario de `store.py:60-62` sugiere que el índice histórico tiene puntos legados.
-2. *verificado*. Cambio de modelo de embeddings. `ensure_collection` no recrea una colección existente (`indexer.py:78`), tampoco con `--force`. Con otra dimensión falla cada upsert, y cada búsqueda densa de la API lanza una excepción que termina en `error`. Con la misma dimensión, los documentos al día se saltan por hash, conservan vectores del modelo viejo, y la búsqueda densa compara vectores de dos modelos sin aviso. `/api/health` solo comprueba que el modelo exista en Ollama (`main.py:303-311`).
+1. *verificado* el código, *hipótesis* la existencia de puntos legados. `backfill_norm_fields` (`indexer.py:147`) no tiene llamador en el repositorio. Un punto legado solo pasa a Actual si su documento se reindexa. Los filtros por razón social y suministrador buscan en `*_norm` (`store.py:44-53`) y no encuentran esos puntos. Con filtro de la UI no hay reintento sin filtro, y la pregunta termina en Sin contexto. El comentario de `store.py:60-62` sugiere que el índice histórico tiene puntos legados.
+2. *verificado*. Cambio de modelo de embeddings. `ensure_collection` no recrea una colección existente (`indexer.py:84`), tampoco con `--force`. Con otra dimensión falla cada upsert, y cada búsqueda densa de la API lanza una excepción que termina en `error`. Con la misma dimensión, los documentos al día se saltan por hash, conservan vectores del modelo viejo, y la búsqueda densa compara vectores de dos modelos sin aviso. `/api/health` solo comprueba que el modelo exista en Ollama (`main.py:318-326`).
+   **Arreglado en parte** (commit `b6113a3`): con otra dimensión el daño era mayor que un upsert fallido. El borrado va antes, así que `--force` vaciaba el índice documento a documento. Ahora la ingesta compara la dimensión antes de tocar nada y sale con 2. Con la misma dimensión el riesgo sigue abierto.
 3. *verificado*. Con la colección ausente (despliegue nuevo antes de la primera ingesta), `store.count` lanza una excepción y `/api/health` informaba `qdrant: error` aunque Qdrant respondiera.
-   **Arreglado** (commit `1e5b90a`): el health pregunta si la colección existe y responde `qdrant: ok` y `collection: missing`, con estado degradado (`main.py:281-296`, `store.py:257-258`).
+   **Arreglado** (commit `1e5b90a`): el health pregunta si la colección existe y responde `qdrant: ok` y `collection: missing`, con estado degradado (`main.py:296-311`, `store.py:257-258`).
 
 ---
 
@@ -726,9 +740,9 @@ stateDiagram-v2
 
 **Dónde.**
 
-- `backend/src/rag/api/quota.py:66-93` `hit`: `quota.py:76-81` UPSERT; `quota.py:83-91` rechazo sin inflar; `quota.py:95-102` `refund`; `quota.py:114-122` poda una vez por día de proceso; `quota.py:28-32` segundos hasta la medianoche UTC.
-- `backend/src/rag/api/main.py:185-224` `chat_access` y `consume_quota`; `main.py:420-423` cabecera `X-Quota-Remaining`.
-- `frontend/src/api.ts:63-75` lectura de la cuota; `frontend/src/App.tsx:28`, `:344` aviso.
+- `backend/src/rag/api/quota.py:66-93` `hit`: `quota.py:76-81` UPSERT; `quota.py:83-91` rechazo sin inflar; `quota.py:95-103` `refund`; `quota.py:116-124` poda una vez por día de proceso; `quota.py:28-32` segundos hasta la medianoche UTC.
+- `backend/src/rag/api/main.py:202-241` `chat_access` y `consume_quota`; `main.py:437-440` cabecera `X-Quota-Remaining`.
+- `frontend/src/api.ts:96-113` lectura de la cuota; `frontend/src/App.tsx:28`, `:345` aviso.
 
 **Codificación.** Filas `(ip, day, count)` en SQLite. El día es una cadena de
 fecha UTC: el paso de día es implícito, porque cambia la clave. `_pruned_day`
@@ -755,10 +769,12 @@ redeploy (volumen `quota_state`). Se cumplen. La máquina del backend es sana.
 
 1. *verificado*. El intento se consumía aunque la respuesta fallara o el usuario la detuviera (máquina 5, riesgo 1).
    **Arreglado** (commit `65c2d78`) para el error del agente y la petición mal formada. Detener y un corte de red siguen contando, por diseño.
-2. *verificado*. Tras guardar una API key, `quotaRemaining` conservaba el último valor. Con clave válida el backend no envía `X-Quota-Remaining`, y `api.ts:74-75` solo actualiza cuando la cabecera existe. El aviso "Agotaste tus preguntas de hoy" seguía visible con acceso ilimitado hasta recargar.
+2. *verificado*. Tras guardar una API key, `quotaRemaining` conservaba el último valor. Con clave válida el backend no envía `X-Quota-Remaining`, y `api.ts:112-113` solo actualiza cuando la cabecera existe. El aviso "Agotaste tus preguntas de hoy" seguía visible con acceso ilimitado hasta recargar.
    **Arreglado** (commit `65c2d78`): guardar la clave vacía `quotaRemaining` (`App.tsx:249`).
 3. *verificado*, menor. `Retry-After` valía siempre 86400. No coincidía con la medianoche UTC que anuncia el mensaje.
-   **Arreglado** (commit `65c2d78`): `Retry-After` lleva los segundos hasta la medianoche UTC (`main.py:222`, `quota.py:28-32`).
+   **Arreglado** (commit `65c2d78`): `Retry-After` lleva los segundos hasta la medianoche UTC (`main.py:239`, `quota.py:28-32`).
+4. *verificado*. La clave era la dirección completa. Una conexión IPv6 dispone de un /64 entero, y rotar dentro de él estrenaba cuota en cada petición.
+   **Arreglado** (commit `2b34c98`): las IPv6 cuentan por /64 (`_quota_key` en `main.py`).
 
 ---
 
@@ -766,7 +782,7 @@ redeploy (volumen `quota_state`). Se cumplen. La máquina del backend es sana.
 
 **Propósito.** Informar a Docker y al usuario si el backend puede responder.
 
-**Dónde.** `backend/src/rag/api/main.py:255-319`; `backend/Dockerfile:52-53`;
+**Dónde.** `backend/src/rag/api/main.py:272-334`; `backend/Dockerfile:52-53`;
 `frontend/src/App.tsx:46`.
 
 **Codificación.** Dict `out` con `status` (`ok` o `degraded`), un campo por
@@ -784,10 +800,11 @@ stateDiagram-v2
 
 **Riesgos.**
 
-1. *verificado*. Con `RAG_LLM_PROVIDER=deepseek`, el health no prueba DeepSeek (`main.py:303-307`). Informa `ok` con el proveedor de generación caído.
+1. *verificado*. Con `RAG_LLM_PROVIDER=deepseek`, el health no prueba DeepSeek (`main.py:318-322`). Informa `ok` con el proveedor de generación caído.
 2. *verificado*. El frontend lee la salud una sola vez al montar (`App.tsx:46`). El indicador no cambia durante la sesión.
+   La lectura descartaba además el 503 del estado degradado, así que "degradado" era un estado inalcanzable en la interfaz. **Arreglado** (commit `8ab4a71`).
 3. *hipótesis*. El docstring del health esperaba que `restart: unless-stopped` reaccionara a `unhealthy`. Docker sin Swarm no reinicia un contenedor por ese motivo; la marca solo informa.
-   **Arreglado** (commit `1e5b90a`): el docstring ya no lo promete (`main.py:259-263`). El comportamiento de Docker no cambia.
+   **Arreglado** (commit `1e5b90a`): el docstring ya no lo promete (`main.py:276-280`). El comportamiento de Docker no cambia.
 4. Colección ausente informada como Qdrant caído: ver máquina 11, riesgo 3. **Arreglado** (commit `1e5b90a`).
 
 ---
@@ -813,7 +830,7 @@ stateDiagram-v2
 ```
 
 **Valoración.** Dentro de un proceso los tres bucles son sanos y acotados. La
-sonda de dimensión (`embedder.py:48`, llamada en `indexer.py:276`) falla antes
+sonda de dimensión (`embedder.py:48`, llamada en `indexer.py:293`) falla antes
 de tocar el índice si Ollama no responde, y la CLI sale con 1. Entre jobs
 SLURM la regla de progreso detiene la cadena (máquina 7). Las
 llamadas al LLM del grafo no tienen reintento propio (máquina 3, riesgo 5).
