@@ -262,6 +262,60 @@ describe("App: conversación larga", () => {
   });
 });
 
+describe("App: un turno entero, paso a paso", () => {
+  it("oculta el estado mientras fluye el texto, lo muestra al verificar y permite deshacer el vaciado", async () => {
+    let c!: ReadableStreamDefaultController<Uint8Array>;
+    const spy = installFetch(() => {
+      // Como el fetch real: abortar la petición corta también el cuerpo.
+      const signal = spy.mock.calls.at(-1)![1]!.signal!;
+      signal.addEventListener("abort", () => c.error(signal.reason));
+      return new Response(new ReadableStream<Uint8Array>({ start: (x) => void (c = x) }));
+    });
+    const emitir = (type: string, data: unknown) =>
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ type, data })}\n\n`));
+    render(<App />);
+    await ask("primera pregunta");
+
+    emitir("status", { step: "generate", detail: "Redactando respuesta" });
+    expect(await screen.findByText(/Redactando respuesta/)).toBeInTheDocument();
+    emitir("token", { text: "La potencia es 10 MW." });
+    expect(await screen.findByText(/10 MW/)).toBeInTheDocument();
+    expect(screen.queryByText(/Redactando respuesta/)).not.toBeInTheDocument();
+    emitir("status", { step: "verify", detail: "Verificando fidelidad a las fuentes" });
+    expect(await screen.findByText(/Verificando fidelidad/)).toBeInTheDocument();
+
+    // Vaciar a mitad del stream y arrepentirse: vuelve lo que había, marcado
+    // como detenido y no como una respuesta que sigue llegando.
+    await userEvent.click(screen.getByRole("button", { name: /Nueva conversación/ }));
+    expect(screen.queryByText(/10 MW/)).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /Recuperar la conversación/ }));
+    expect(screen.getByText("primera pregunta")).toBeInTheDocument();
+    expect(screen.getByText(/10 MW/)).toBeInTheDocument();
+    expect(screen.getByText(/Respuesta detenida/)).toBeInTheDocument();
+    expect(screen.queryByText(/Verificando fidelidad/)).not.toBeInTheDocument();
+  });
+
+  it("tras un fallo devuelve la pregunta a la caja sin pisar la que se esté escribiendo", async () => {
+    let c!: ReadableStreamDefaultController<Uint8Array>;
+    installFetch(() => new Response(new ReadableStream<Uint8Array>({ start: (x) => void (c = x) })));
+    const fallar = () => {
+      c.enqueue(enc.encode('data: {"type":"error","data":{"message":"Error interno"}}\n\n'));
+      c.close();
+    };
+    render(<App />);
+    const caja = screen.getByPlaceholderText(/Escribe tu pregunta/);
+    await ask("¿Qué potencia tiene?");
+    fallar();
+    await waitFor(() => expect(caja).toHaveValue("¿Qué potencia tiene?"));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+    await userEvent.type(caja, "¿Y el precio?");
+    fallar();
+    await waitFor(() => expect(screen.getAllByText(/Error interno/)).toHaveLength(2));
+    expect(caja).toHaveValue("¿Y el precio?");
+  });
+});
+
 describe("App: intento devuelto", () => {
   it("un error del servidor devuelve la pregunta también en el aviso de cuota", async () => {
     // El backend cobra al abrir el stream (cabecera a 0) y devuelve el intento

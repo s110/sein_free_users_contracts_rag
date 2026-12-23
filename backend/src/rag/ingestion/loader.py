@@ -30,7 +30,12 @@ class LoadedDocument:
     body: str
 
 
-class _LoaderSinFechas(yaml.SafeLoader):
+# El mismo SafeLoader sobre libyaml: cada ingesta relee el frontmatter de todo el
+# vault, y el parser en Python se llevaba tres segundos y medio de los seis.
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _LoaderSinFechas(_SafeLoader):
     """SafeLoader que deja las fechas como texto en vez de construirlas."""
 
 
@@ -42,7 +47,7 @@ _LoaderSinFechas.yaml_implicit_resolvers = {
 
 def _parse_yaml(text: str) -> object:
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=_SafeLoader)  # noqa: S506 (es SafeLoader)
     except ValueError:
         # `fecha_suscripcion: 2024-02-30` parece fecha y no lo es: PyYAML lanza
         # ValueError, que no es YAMLError, y un solo contrato así abortaba la

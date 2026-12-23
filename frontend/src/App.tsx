@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { decodeAccessKey, fetchHealth, getApiKey, setApiKey, streamChat } from "./api";
 import { Message } from "./components/Message";
 import { SourcesPanel } from "./components/SourcesPanel";
@@ -10,6 +10,10 @@ const SUGGESTIONS = [
   "Resume las condiciones de precio del contrato de un usuario libre",
 ];
 
+// El mismo ancho que en styles.css convierte el panel de fuentes en una capa
+// encima del chat.
+const panelTapaElChat = () => window.matchMedia("(max-width: 900px)").matches;
+
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -20,14 +24,25 @@ export default function App() {
   // Cerrar el panel no descarta las fuentes: se puede reabrir desde la
   // barra superior (antes, cerrarlo era irreversible hasta la siguiente
   // pregunta).
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(() => !panelTapaElChat());
   const [highlighted, setHighlighted] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(getApiKey());
   // null = sin cuota conocida (modo con API key o backend sin modo público).
   const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
+  // Lo último que vació "Nueva conversación", hasta la siguiente pregunta: con
+  // una cuota de pocas preguntas al día, un clic de más costaba caro.
+  const [descartada, setDescartada] = useState<ChatMessage[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const highlightTimer = useRef<number | undefined>(undefined);
+  // El chat sigue al texto nuevo salvo que el usuario haya subido a leer.
+  const seguirRef = useRef(true);
+  const ultimoScrollRef = useRef(0);
+
+  const refrescarSalud = useCallback(() => {
+    fetchHealth().then(setHealth).catch(() => setHealth(null));
+  }, []);
 
   useEffect(() => {
     // Link mágico de acceso ilimitado: contracts.../#acceso=CLAVE guarda la
@@ -43,21 +58,32 @@ export default function App() {
       setApiKeyInput(clave);
       history.replaceState(null, "", window.location.pathname + window.location.search);
     }
-    fetchHealth().then(setHealth).catch(() => setHealth(null));
-  }, []);
+    refrescarSalud();
+  }, [refrescarSalud]);
 
-  useEffect(() => {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: reduced ? "auto" : "smooth",
-    });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && seguirRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  const onScrollMensajes = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // El texto nuevo solo aleja el final: si la posición retrocede, es el
+    // usuario. Un trackpad sube de a pocos píxeles, así que el margen de 40 vale
+    // para volver a seguir, no para ignorar que está subiendo.
+    const alFinal = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (el.scrollTop < ultimoScrollRef.current) seguirRef.current = alFinal <= 1;
+    else if (alFinal < 40) seguirRef.current = true;
+    ultimoScrollRef.current = el.scrollTop;
+  };
 
   const showSources = useCallback((sources: SourceRef[]) => {
     setPanelSources(sources);
     setPanelOpen(true);
   }, []);
+
+  const closePanel = useCallback(() => setPanelOpen(false), []);
 
   const onCite = useCallback((s: SourceRef, sources: SourceRef[]) => {
     // El panel pasa a mostrar las fuentes del MENSAJE citado (cada respuesta
@@ -71,7 +97,10 @@ export default function App() {
         .getElementById(`source-${s.n}`)
         ?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
     });
-    setTimeout(() => setHighlighted(null), 2000);
+    // Sin cancelar el anterior, una segunda cita perdía su resaltado cuando
+    // vencía el temporizador de la primera.
+    window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlighted(null), 2000);
   }, []);
 
   const send = useCallback(
@@ -80,6 +109,8 @@ export default function App() {
       if (!q || busy) return;
       setInput("");
       setBusy(true);
+      setDescartada(null);
+      seguirRef.current = true;
       // Las fuentes de la respuesta anterior siguen visibles en el panel
       // hasta que lleguen las nuevas; cada mensaje conserva las suyas.
 
@@ -110,9 +141,16 @@ export default function App() {
         setMessages((prev) => {
           const next = [...prev];
           const last = next[next.length - 1];
-          next[next.length - 1] = { ...last, content: last.content + text };
+          next[next.length - 1] = { ...last, content: last.content + text, status: undefined };
           return next;
         });
+
+      // La pregunta vuelve a la caja para reintentar sin teclearla de nuevo,
+      // salvo que el usuario ya esté escribiendo otra.
+      const fallar = (error: string) => {
+        updateLast({ streaming: false, status: undefined, error });
+        setInput((actual) => actual || q);
+      };
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -130,7 +168,9 @@ export default function App() {
             case "sources":
               updateLast({ sources: ev.data.sources });
               setPanelSources(ev.data.sources);
-              setPanelOpen(true);
+              // Como capa taparía la respuesta; ahí se abre desde "Fuentes" o
+              // desde una cita.
+              if (!panelTapaElChat()) setPanelOpen(true);
               break;
             case "token":
               appendToken(ev.data.text);
@@ -153,29 +193,26 @@ export default function App() {
               break;
             case "error":
               finished = true;
-              updateLast({ streaming: false, status: undefined, error: ev.data.message });
+              fallar(ev.data.message);
               break;
           }
         }, controller.signal, setQuotaRemaining);
         if (!finished) {
-          updateLast({
-            streaming: false,
-            status: undefined,
-            error: "La conexión se cortó antes de terminar la respuesta. Vuelve a intentarlo.",
-          });
+          fallar("La conexión se cortó antes de terminar la respuesta. Vuelve a intentarlo.");
         }
       } catch (e) {
         if ((e as Error).name !== "AbortError") {
-          updateLast({ streaming: false, status: undefined, error: (e as Error).message });
+          fallar((e as Error).message);
         } else {
           updateLast({ streaming: false, status: undefined, stopped: true });
         }
       } finally {
         setBusy(false);
         abortRef.current = null;
+        refrescarSalud();
       }
     },
-    [busy, filters, messages],
+    [busy, filters, messages, refrescarSalud],
   );
 
   const stop = () => abortRef.current?.abort();
@@ -185,11 +222,23 @@ export default function App() {
     // tema viejo seguía condicionando las respuestas nuevas (y pagándose como
     // tokens de entrada en cada turno).
     abortRef.current?.abort();
+    setDescartada(
+      messages.map((m) =>
+        m.streaming ? { ...m, streaming: false, status: undefined, stopped: true } : m,
+      ),
+    );
     setMessages([]);
     setPanelSources([]);
     setHighlighted(null);
     setInput("");
-  }, []);
+  }, [messages]);
+
+  const recuperarConversacion = () => {
+    if (!descartada) return;
+    setMessages(descartada);
+    setPanelSources(descartada.at(-1)?.sources ?? []);
+    setDescartada(null);
+  };
 
   return (
     <div className="app">
@@ -222,14 +271,29 @@ export default function App() {
               + Nueva conversación
             </button>
           )}
-          <button className="icon-btn" onClick={() => setShowSettings((v) => !v)} aria-label="Ajustes">
+          <button
+            className="icon-btn"
+            onClick={() => setShowSettings((v) => !v)}
+            aria-label="Ajustes"
+            aria-expanded={showSettings}
+          >
             ⚙
           </button>
         </div>
       </header>
 
       {showSettings && (
-        <div className="settings">
+        <form
+          className="settings"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setApiKey(apiKeyInput);
+            // Con clave el backend no manda X-Quota-Remaining: el último
+            // valor anónimo dejaba visible "Agotaste tus preguntas de hoy".
+            setQuotaRemaining(null);
+            setShowSettings(false);
+          }}
+        >
           <label>
             Acceso sin límite diario (clave privada del administrador):{" "}
             <input
@@ -241,18 +305,8 @@ export default function App() {
               spellCheck={false}
             />
           </label>
-          <button
-            onClick={() => {
-              setApiKey(apiKeyInput);
-              // Con clave el backend no manda X-Quota-Remaining: el último
-              // valor anónimo dejaba visible "Agotaste tus preguntas de hoy".
-              setQuotaRemaining(null);
-              setShowSettings(false);
-            }}
-          >
-            Guardar
-          </button>
-        </div>
+          <button type="submit">Guardar</button>
+        </form>
       )}
 
       <div className="filters-bar">
@@ -291,7 +345,7 @@ export default function App() {
 
       <main className="layout">
         <section className="chat">
-          <div className="messages" ref={scrollRef}>
+          <div className="messages" ref={scrollRef} onScroll={onScrollMensajes}>
             {messages.length === 0 && (
               <div className="empty-state">
                 <p>
@@ -304,6 +358,11 @@ export default function App() {
                       {s}
                     </button>
                   ))}
+                  {descartada && (
+                    <button onClick={recuperarConversacion} disabled={busy}>
+                      Recuperar la conversación anterior
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -315,6 +374,11 @@ export default function App() {
             className="composer"
             onSubmit={(e) => {
               e.preventDefault();
+              if (busy) return;
+              // En táctil el teclado abierto tapa media respuesta.
+              if (window.matchMedia("(pointer: coarse)").matches) {
+                (document.activeElement as HTMLElement | null)?.blur();
+              }
               send(input);
             }}
           >
@@ -324,13 +388,12 @@ export default function App() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  send(input);
+                  e.currentTarget.form?.requestSubmit();
                 }
               }}
               placeholder="Escribe tu pregunta… (Enter para enviar)"
               aria-label="Tu pregunta sobre los contratos"
               rows={2}
-              disabled={busy}
             />
             {busy ? (
               <button type="button" className="btn-stop" onClick={stop}>
@@ -354,7 +417,7 @@ export default function App() {
           <SourcesPanel
             sources={panelSources}
             highlighted={highlighted}
-            onClose={() => setPanelOpen(false)}
+            onClose={closePanel}
           />
         )}
       </main>

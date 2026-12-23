@@ -35,7 +35,8 @@ Escenario (cada paso depende del anterior):
    tiene que quedar intacto).
 8. Comparación de ocho contratos largos: 16 fragmentos no caben enteros en la
    ventana de 8192 tokens del modelo local. Cada empresa tiene que salir con su
-   cifra y citando su propio contrato.
+   cifra y citando su propio contrato. Y "el contrato más reciente" tiene que ser
+   el de fecha máxima, no el más parecido a la pregunta.
 
 Artefactos en `artifacts/e2e/` (raíz de la repo):
 - `report.json`: entradas (hashes de fixtures, modelos, imagen), observaciones
@@ -966,6 +967,32 @@ def scenario(workdir: Path, checks: Checks, obs: dict, transcript: list) -> None
             "comparar.cada_cita_apunta_a_su_contrato",
             "[" in answer and not cruzadas,
             str(cruzadas) or answer,
+        )
+
+        # La primera sugerencia de la interfaz. El superlativo no sale de la
+        # similitud: se resuelve con las fechas del índice, y las fuentes tienen
+        # que ser solo de ese contrato aunque los ocho se parezcan.
+        q7 = "¿Cuál es la potencia contratada en el contrato más reciente?"
+        out = chat(q7, port=FAULT_API_PORT)
+        transcript.append({"id": "mas_reciente", "question": q7, **out})
+        end = out["end"] or {}
+        answer = end.get("answer", "")
+        ultimo, mw = list(COMPARADOS.items())[-1]  # suscritos en orden, uno por mes
+        checks.add(
+            "reciente.solo_fuentes_del_ultimo_contrato",
+            {x.get("usuario_libre") for x in end.get("sources") or []} == {ultimo},
+            str(out["error"] or [x.get("doc_id") for x in end.get("sources") or []]),
+        )
+        checks.add("reciente.responde_su_cifra", number_in(answer, mw, "MW"), answer)
+
+        q8 = "Dame la potencia contratada de los 2 contratos más antiguos."
+        out = chat(q8, port=FAULT_API_PORT)
+        transcript.append({"id": "mas_antiguos", "question": q8, **out})
+        end = out["end"] or {}
+        checks.add(
+            "antiguos.solo_fuentes_de_los_dos_primeros",
+            {x.get("usuario_libre") for x in end.get("sources") or []} == set(list(COMPARADOS)[:2]),
+            str(out["error"] or [x.get("doc_id") for x in end.get("sources") or []]),
         )
     finally:
         stop(api)

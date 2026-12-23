@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { ChatMessage, SourceRef } from "../types";
 import { Markdown } from "./Markdown";
 
@@ -9,7 +10,9 @@ interface Props {
   onShowSources: (sources: SourceRef[]) => void;
 }
 
-export function Message({ message, onCite, onShowSources }: Props) {
+/** Con memo: sin él, cada token y cada tecla volvían a parsear el Markdown de
+ *  toda la conversación. */
+export const Message = memo(function Message({ message, onCite, onShowSources }: Props) {
   if (message.role === "user") {
     return <div className="msg msg-user">{message.content}</div>;
   }
@@ -21,19 +24,21 @@ export function Message({ message, onCite, onShowSources }: Props) {
   const refutadas = issues.filter((i) => i.estado === "refutada").length;
   return (
     <div className="msg msg-assistant">
-      {message.status && message.streaming && !message.content && (
-        <div className="agent-status" aria-live="polite">
-          <span className="spinner" aria-hidden="true" /> {message.status}…
-        </div>
-      )}
       <div className="msg-body">
         <Markdown
           text={message.content}
           sources={sources}
           onCite={(s) => onCite(s, sources)}
         />
-        {message.streaming && message.content && <span className="cursor">▌</span>}
+        {message.streaming && message.content && !message.status && <span className="cursor">▌</span>}
       </div>
+      {/* También debajo del texto: la verificación llega con la respuesta ya
+          escrita, y sin el aviso parecía atascada. */}
+      {message.status && message.streaming && (
+        <div className="agent-status" aria-live="polite">
+          <span className="spinner" aria-hidden="true" /> {message.status}…
+        </div>
+      )}
       {message.error && (
         <div className="msg-error" role="alert">
           ⚠ {message.error}
@@ -120,4 +125,4 @@ export function Message({ message, onCite, onShowSources }: Props) {
       )}
     </div>
   );
-}
+});
