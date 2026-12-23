@@ -130,8 +130,8 @@ stateDiagram-v2
 **Riesgos.**
 
 1. *verificado*. Ventana de ausencia. Entre el borrado con `wait=True` (`indexer.py:367`) y el upsert (`indexer.py:368`) el documento no existe para la API. Con `--force` la ventana se repite una vez por documento. Una consulta en ese momento no ve el documento, y `find_extreme_docs` (`backend/src/rag/retrieval/store.py:266`) puede elegir otro como "el más reciente".
-2. *verificado*. Estado Zombi. Un documento indexado cuyo `.md` queda vacío conservaba su versión vieja sin límite de tiempo, porque se marcaba como visto. Cada corrida sale con 1. El E2E probaba solo un vacío nuevo (`backend/e2e/run_e2e.py:555-573`), sin versión previa.
-   **Arreglado** (commit `3da35b2`): un `.md` vaciado ya no cuenta como visto y su versión entra en la purga con los mismos frenos; el E2E lo prueba (`run_e2e.py:818-838`). La corrida sigue saliendo con 1 mientras el fichero esté vacío, como pide el E2E para cualquier documento vacío.
+2. *verificado*. Estado Zombi. Un documento indexado cuyo `.md` queda vacío conservaba su versión vieja sin límite de tiempo, porque se marcaba como visto. Cada corrida sale con 1. El E2E probaba solo un vacío nuevo (`backend/e2e/run_e2e.py:556-574`), sin versión previa.
+   **Arreglado** (commit `3da35b2`): un `.md` vaciado ya no cuenta como visto y su versión entra en la purga con los mismos frenos; el E2E lo prueba (`run_e2e.py:819-839`). La corrida sigue saliendo con 1 mientras el fichero esté vacío, como pide el E2E para cualquier documento vacío.
 3. *verificado*. Renombrado masivo. Si cambian más de la mitad de los doc_id (por ejemplo, al reorganizar carpetas), las versiones nuevas se indexan dentro del bucle y la purga posterior se retiene. El índice queda con dos copias de cada contrato bajo doc_id distintos. El código de salida 1 avisa, pero el retrieval ya sirve duplicados.
 4. *hipótesis*. Caída a mitad de upsert. Si Qdrant aplica solo parte de los puntos, `existing` ya muestra el hash nuevo y la siguiente corrida salta el documento incompleto. El código no compara el número de chunks. Una caída o una excepción entre borrado y upsert sí se repara sola: el documento sale de `existing` y vuelve como Nuevo en la siguiente corrida. Hasta entonces (30 min con launchd) el documento falta en el índice.
 5. *hipótesis*. Corridas concurrentes. No hay cerrojo. launchd lanza la ingesta cada 30 min (`docs/DEPLOYMENT.md`) y `aplicar_oleada.sh` lanza otra `docker compose run`. Con el mismo vault convergen por los ids deterministas. Con un vault que cambia en medio (rsync), el resultado depende del orden.
@@ -220,12 +220,12 @@ reformulación, generación y verificación, o cortarla antes.
 
 **Dónde.**
 
-- `backend/src/rag/graph/agent.py:794-822` construcción del grafo.
-- `agent.py:288-391` `analyze`; `agent.py:305` cinturón de alcance; `agent.py:310` filtros de la UI sobre los extraídos; `agent.py:340-375` selector temporal.
-- `agent.py:393-441` `retrieve` con dos modos y dos reintentos sin filtros (`agent.py:406-410`, `agent.py:431-440`).
-- `agent.py:443-475` `grade`; `agent.py:445` omite el grading en modo multi-documento; `agent.py:468` fallback permisivo.
-- `agent.py:477-491` `rewrite`; `agent.py:764-770` `after_grade`.
-- `agent.py:751-760` `no_context`; `agent.py:783-792` `refuse`.
+- `backend/src/rag/graph/agent.py:824-852` construcción del grafo.
+- `agent.py:318-421` `analyze`; `agent.py:335` cinturón de alcance; `agent.py:340` filtros de la UI sobre los extraídos; `agent.py:370-405` selector temporal.
+- `agent.py:423-471` `retrieve` con dos modos y dos reintentos sin filtros (`agent.py:436-440`, `agent.py:461-470`).
+- `agent.py:473-505` `grade`; `agent.py:475` omite el grading en modo multi-documento; `agent.py:498` fallback permisivo.
+- `agent.py:507-521` `rewrite`; `agent.py:794-800` `after_grade`.
+- `agent.py:781-790` `no_context`; `agent.py:813-822` `refuse`.
 - `backend/src/rag/graph/state.py:10-37` `AgentState`, `TypedDict` con `total=False`.
 - `backend/src/rag/config.py:74` `max_query_rewrites = 2`.
 
@@ -270,21 +270,23 @@ Resultados terminales, tal como llegan en el evento `end`:
 
 **Invariantes.**
 
-- El bucle termina. Se cumple: `after_grade` corta en `max_query_rewrites` (`agent.py:767`).
-- Los filtros de la UI mandan y nunca se relajan. Se cumple: `agent.py:310`, `agent.py:406`, `agent.py:433-435`.
-- El grading ante una respuesta ilegible del modelo deja pasar el fragmento (`agent.py:468`). Se cumple.
+- El bucle termina. Se cumple: `after_grade` corta en `max_query_rewrites` (`agent.py:797`).
+- Los filtros de la UI mandan y nunca se relajan. Se cumple: `agent.py:340`, `agent.py:436`, `agent.py:463-465`.
+- El grading ante una respuesta ilegible del modelo deja pasar el fragmento (`agent.py:498`). Se cumple.
 
 **Riesgos.**
 
 1. *verificado*. `no_context` devolvía `grounded: true`. El frontend lo filtraba porque exige `total > 0` para la insignia (`frontend/src/components/Message.tsx:54`). `backend/eval/run_eval.py:56` suma `bool(grounded)`: cada "no está en el índice" contaba como respuesta fundamentada. El grounded rate subía cuando el retrieval empeoraba.
-   **Arreglado** (commit `03c57b3`): `no_context` devuelve `grounded: None` (`agent.py:759`), y el eval deja de contarlo como fundamentado.
+   **Arreglado** (commit `03c57b3`): `no_context` devuelve `grounded: None` (`agent.py:789`), y el eval deja de contarlo como fundamentado.
 2. *verificado*. Rechazo y Sin verificar tienen la misma combinación de campos. Solo el texto de la respuesta los separa. Un cliente distinto del frontend no puede saber que la verificación no corrió.
-3. *verificado*. Con filtros de la UI que dejan cero resultados, `rewrite` cambia solo `search_query` (`agent.py:491`). Los filtros siguen. El agente gasta dos reformulaciones y dos búsquedas antes de Sin contexto. Esto ocurre con los puntos legados sin `*_norm` (máquina 11).
-4. *verificado* el mecanismo, *hipótesis* el disparador. En modo multi-documento con selector temporal, el reintento sin filtros (`agent.py:406-410`) no comprueba si los `doc_id` vienen del selector. Si la búsqueda acotada devolviera vacío, el generador recibiría una `selector_note` que nombra N documentos y un contexto de otros. La búsqueda densa con filtro casi siempre devuelve puntos, así que el caso es raro.
-5. *verificado*. No hay reintento ni fallback entre modelos o proveedores. El proveedor se fija al construir el agente (`backend/src/rag/llm.py:23`, `llm.py:41`). Solo `verify` atrapa excepciones (`agent.py:643`, `agent.py:674`). Un fallo en cualquier otro nodo termina en Error.
+3. *verificado*. Con filtros de la UI que dejan cero resultados, `rewrite` cambia solo `search_query` (`agent.py:521`). Los filtros siguen. El agente gasta dos reformulaciones y dos búsquedas antes de Sin contexto. Esto ocurre con los puntos legados sin `*_norm` (máquina 11).
+4. *verificado* el mecanismo, *hipótesis* el disparador. En modo multi-documento con selector temporal, el reintento sin filtros (`agent.py:436-440`) no comprueba si los `doc_id` vienen del selector. Si la búsqueda acotada devolviera vacío, el generador recibiría una `selector_note` que nombra N documentos y un contexto de otros. La búsqueda densa con filtro casi siempre devuelve puntos, así que el caso es raro.
+5. *verificado*. No hay reintento ni fallback entre modelos o proveedores. El proveedor se fija al construir el agente (`backend/src/rag/llm.py:23`, `llm.py:41`). Solo `verify` atrapa excepciones (`agent.py:673`, `agent.py:704`). Un fallo en cualquier otro nodo termina en Error.
 6. *verificado*. La búsqueda léxica cae a solo densa sin señal (`backend/src/rag/retrieval/store.py:250-252`). El modo degradado solo aparece como WARNING en el log. El agente, la API y el usuario no lo ven.
 7. *verificado*. Con el modelo local, un prompt más largo que `num_ctx` no falla: Ollama le corta el principio. En modo multi-documento se perdían las reglas del sistema y los primeros fragmentos, y el modelo numeraba desde `[1]` los que le quedaban. `end.sources` seguía con la numeración completa, así que cada cita apuntaba al contrato de otra empresa.
    **Arreglado** (commit `c253096`): `_fit_window` recorta el historial más viejo y el final de cada fragmento hasta que el prompt cabe, y deja un WARNING en el log. El E2E lo prueba con ocho contratos.
+8. *verificado*. Selector temporal inalcanzable con el modelo local. `qwen3.5:4b` no devolvía `orden`, así que "el contrato más reciente" pasaba por la búsqueda por similitud y llegaban varios contratos parecidos.
+   **Arreglado** (commit `ec8524b`): `order_belt` (`agent.py:104-121`) lo completa si la pregunta lo dice sin ambigüedad. El E2E lo prueba con uno y con dos contratos.
 
 ---
 
@@ -295,9 +297,9 @@ que cita y resumir el resultado en `grounded`.
 
 **Dónde.**
 
-- `backend/src/rag/graph/agent.py:553-580` `_extract_claims`; `agent.py:577` descarta citas fuera de rango.
-- `agent.py:582-618` `_refute`; `agent.py:614` acepta estados de `REFUTE_STATES`.
-- `agent.py:620-749` `verify`: `agent.py:630-647` salidas tempranas; `agent.py:651-652` tope `MAX_CLAIMS` y `claims_unchecked`; `agent.py:658-663` asignación de la única fuente citada; `agent.py:689-706` segunda ronda; `agent.py:708-727` precedencia; `agent.py:729-735` veredicto global.
+- `backend/src/rag/graph/agent.py:583-610` `_extract_claims`; `agent.py:607` descarta citas fuera de rango.
+- `agent.py:612-648` `_refute`; `agent.py:644` acepta estados de `REFUTE_STATES`.
+- `agent.py:650-779` `verify`: `agent.py:660-677` salidas tempranas; `agent.py:681-682` tope `MAX_CLAIMS` y `claims_unchecked`; `agent.py:688-693` asignación de la única fuente citada; `agent.py:719-736` segunda ronda; `agent.py:738-757` precedencia; `agent.py:759-765` veredicto global.
 - `backend/src/rag/graph/prompts.py:243` `CLAIM_STATES`; `prompts.py:247` `REFUTE_STATES`.
 
 **Codificación.** Cada afirmación es un dict `{texto, citas}`. Sus veredictos
@@ -332,17 +334,17 @@ hay documentos, no hay respuesta, el extractor falla o no devuelve nada.
 
 **Invariantes.**
 
-- Lo refutado no se reabre en la segunda ronda (`agent.py:692`). Se cumple.
-- Una cita fuera de rango se descarta (`agent.py:577`). Se cumple.
-- Un fallo del refutador nunca tumba la respuesta (`agent.py:674-679`). Se cumple, y degrada hacia No concluyente.
+- Lo refutado no se reabre en la segunda ronda (`agent.py:722`). Se cumple.
+- Una cita fuera de rango se descarta (`agent.py:607`). Se cumple.
+- Un fallo del refutador nunca tumba la respuesta (`agent.py:704-709`). Se cumple, y degrada hacia No concluyente.
 
 **Riesgos.**
 
 1. *verificado*. Tope silencioso. `raw[:MAX_CLAIMS]` cortaba en 25. Si las 25 primeras se sostenían, `grounded` era `True` y la insignia decía "25 afirmaciones contrastadas". La interfaz no avisaba de las afirmaciones que no se contrastaron.
-   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:651-652`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:72-80`).
-2. *verificado* el mecanismo, *hipótesis* el impacto. Precedencia Sustentada sobre Refutada (`agent.py:721-725`). Una afirmación que un fragmento contradice y otro sostiene termina Sustentada. Si el fragmento que la sostiene es de otro contrato con la misma cifra, la atribución errónea puede pasar.
+   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:681-682`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:72-80`).
+2. *verificado* el mecanismo, *hipótesis* el impacto. Precedencia Sustentada sobre Refutada (`agent.py:751-755`). Una afirmación que un fragmento contradice y otro sostiene termina Sustentada. Si el fragmento que la sostiene es de otro contrato con la misma cifra, la atribución errónea puede pasar.
 3. *verificado*, menor. El refutador podía devolver `sin_cita`. Ese valor se mezclaba con el `sin_cita` del extractor, aunque la afirmación sí tenía cita.
-   **Arreglado** (commit `03c57b3`): `_refute` solo acepta `REFUTE_STATES` (`agent.py:614`, `prompts.py:247`); un `sin_cita` del refutador cuenta como sin veredicto.
+   **Arreglado** (commit `03c57b3`): `_refute` solo acepta `REFUTE_STATES` (`agent.py:644`, `prompts.py:247`); un `sin_cita` del refutador cuenta como sin veredicto.
 4. *verificado*. Sin verificar llegaba al frontend sin ninguna insignia. El usuario no distinguía una respuesta que nadie verificó de una respuesta sin datos.
    **Arreglado** (commit `03c57b3`): una respuesta con fuentes, sin afirmaciones contrastadas y sin `no_context` lleva la marca "Sin verificar" (`Message.tsx:81-90`).
 
@@ -408,9 +410,9 @@ stateDiagram-v2
 
 1. *verificado*. La cuota se consumía antes del stream: `chat_access` corría como dependencia y cobraba antes de validar el cuerpo, así que una petición mal formada (422) también gastaba un intento. Un error del agente, un corte de red o "Detener" no devolvían el intento.
    **Arreglado** (commit `65c2d78`): el intento se cobra dentro del handler, después de validar el cuerpo (`main.py:369`), y un error del agente lo devuelve (`main.py:425-430`, `quota.py:95-103`). Un corte de red o "Detener" siguen contando a propósito: devolverlos permitiría preguntas gratis abandonándolas a medias.
-2. *hipótesis*. Desconexión del cliente. Starlette cancela el generador. `except Exception` (`main.py:421`) no atrapa la cancelación, así que no se emite `error` y la cancelación llega a la llamada httpx en curso. Las búsquedas que corren en `asyncio.to_thread` (`agent.py:391-439`) terminan en su hilo. Si Ollama detiene la generación al cerrarse la conexión depende de Ollama.
+2. *hipótesis*. Desconexión del cliente. Starlette cancela el generador. `except Exception` (`main.py:421`) no atrapa la cancelación, así que no se emite `error` y la cancelación llega a la llamada httpx en curso. Las búsquedas que corren en `asyncio.to_thread` (`agent.py:421-469`) terminan en su hilo. Si Ollama detiene la generación al cerrarse la conexión depende de Ollama.
 3. *verificado*. `final` duplica el estado del grafo (`main.py:391`). Hoy funciona porque cada nodo devuelve un parche plano sin reducers. Si un nodo futuro usa un reducer de lista, o un sub-runnable lleva el nombre de un paso, `final` diverge del estado real sin ningún error.
-4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:511`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:178-193`). El usuario ve desaparecer una cita.
+4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:541`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:178-193`). El usuario ve desaparecer una cita.
 5. *verificado*. El lector del frontend descartaba en silencio cualquier excepción del manejador de eventos, además de los frames corruptos: el `try` envolvía `onEvent(JSON.parse(...))`.
    **Arreglado** (commit `d1a4160`): el `try` envuelve solo `JSON.parse`, y una excepción del manejador llega al `catch` de `send` como error visible (`frontend/src/api.ts:128-140`).
 6. *verificado*. El evento `error` devolvía el intento, pero la cabecera `X-Quota-Remaining` ya había salido con el intento cobrado. La interfaz decía "Agotaste tus preguntas de hoy" con una pregunta disponible.
