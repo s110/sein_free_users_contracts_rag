@@ -52,6 +52,9 @@ services:
       RAG_CHAT_DAILY_LIMIT: ${RAG_CHAT_DAILY_LIMIT:-5}
       RAG_QUOTA_DB_PATH: /data/quota/quota.sqlite3
       RAG_CORS_ORIGINS: ${RAG_CORS_ORIGINS:-}
+      # Quién puede declarar la IP del cliente. Sin esta línea, el valor de .env
+      # no llegaba al contenedor y el ajuste documentado no hacía nada.
+      RAG_TRUSTED_PROXIES: ${RAG_TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7}
       RAG_LOG_LEVEL: ${RAG_LOG_LEVEL:-INFO}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux; en macOS ya existe
