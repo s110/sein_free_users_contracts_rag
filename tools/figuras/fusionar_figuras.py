@@ -364,9 +364,14 @@ def main() -> int:
             marca = datetime.now().strftime("%Y%m%d_%H%M%S")
             copia = args.salida / f"vault_backup_{marca}.tar.gz"
             print(f"respaldando el vault virgen en {copia} …", flush=True)
-            with tarfile.open(copia, "w:gz") as tar:
+            # Con otro nombre hasta terminar: una fusión muerta a mitad dejaba
+            # un tar truncado que la pasada siguiente daba por el vault virgen,
+            # y para entonces ya no había otro del que sacarlo.
+            parcial = copia.with_name(copia.name + ".tmp")
+            with tarfile.open(parcial, "w:gz") as tar:
                 for md in sorted(args.vault.glob("*.md")):
                     tar.add(md, arcname=md.name)
+            parcial.replace(copia)
             print(f"respaldo listo ({copia.stat().st_size / 1e6:.0f} MB)", flush=True)
 
     informes = []

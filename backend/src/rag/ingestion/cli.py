@@ -16,7 +16,7 @@ from qdrant_client import QdrantClient
 from ..config import get_settings
 from ..logging_setup import setup_logging
 from .embedder import OllamaEmbedder
-from .indexer import MAX_PURGE_RATIO, ingest_vault
+from .indexer import MAX_PURGE_RATIO, CollectionDimensionError, ingest_vault
 
 log = logging.getLogger("rag.ingest")
 
@@ -78,6 +78,9 @@ def main() -> int:
             force_docs=force_docs,
             max_purge_ratio=1.0 if args.allow_purge else MAX_PURGE_RATIO,
         )
+    except CollectionDimensionError as e:
+        log.error("%s No se tocó el índice.", e)
+        return 2
     finally:
         embedder.close()
 

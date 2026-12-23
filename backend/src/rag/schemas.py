@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import unicodedata
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 def normalize_text_filter(value: str) -> str:
@@ -78,9 +78,20 @@ class HistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=4000)
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+    ]
     history: list[HistoryMessage] = Field(default_factory=list, max_length=50)
-    filters: dict[str, str] | None = Field(default=None)  # {"tipo": "contrato", ...}
+    # {"tipo": "contrato", ...}. Los filtros viajan al prompt del analizador:
+    # sin tope, eran la vía para mandar al LLM casi 1 MB por petición con la
+    # pregunta acotada a 4000 caracteres.
+    filters: (
+        dict[
+            Annotated[str, StringConstraints(max_length=40)],
+            Annotated[str, StringConstraints(max_length=200)],
+        ]
+        | None
+    ) = Field(default=None, max_length=8)
 
 
 class SourceRef(BaseModel):

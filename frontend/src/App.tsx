@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchHealth, getApiKey, setApiKey, streamChat } from "./api";
+import { decodeAccessKey, fetchHealth, getApiKey, setApiKey, streamChat } from "./api";
 import { Message } from "./components/Message";
 import { SourcesPanel } from "./components/SourcesPanel";
 import type { ChatMessage, Filters, HealthInfo, SourceRef, SseEvent } from "./types";
@@ -35,7 +35,7 @@ export default function App() {
     // los fragmentos no llegan al servidor ni a los logs de nginx/Cloudflare.
     const m = window.location.hash.match(/^#acceso=(.+)$/);
     if (m) {
-      const clave = decodeURIComponent(m[1]);
+      const clave = decodeAccessKey(m[1]);
       setApiKey(clave);
       // Sincronización única al montar (guardar la clave del link mágico);
       // no puede cascadear: solo corre si la URL traía #acceso=.
@@ -270,6 +270,7 @@ export default function App() {
           placeholder="Filtrar por razón social, ej. lavandería landeo"
           aria-label="Filtrar por razón social del usuario libre"
           value={filters.usuario_libre ?? ""}
+          maxLength={200}
           onChange={(e) =>
             setFilters((f) => ({ ...f, usuario_libre: e.target.value || undefined }))
           }
@@ -344,7 +345,7 @@ export default function App() {
           {quotaRemaining !== null && (
             <p className="quota-note" aria-live="polite">
               {quotaRemaining > 0
-                ? `Te quedan ${quotaRemaining} pregunta${quotaRemaining === 1 ? "" : "s"} hoy.`
+                ? `Te queda${quotaRemaining === 1 ? "" : "n"} ${quotaRemaining} pregunta${quotaRemaining === 1 ? "" : "s"} hoy.`
                 : "Agotaste tus preguntas de hoy. La cuota se renueva a las 00:00 UTC."}
             </p>
           )}

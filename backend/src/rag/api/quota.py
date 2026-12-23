@@ -92,14 +92,16 @@ class DailyQuota:
             self._conn.commit()
             return True, self.daily_limit - count
 
-    def refund(self, ip: str) -> None:
-        """Devuelve un intento consumido hoy por `ip` (fallo del servidor)."""
+    def refund(self, ip: str) -> int:
+        """Devuelve un intento consumido hoy por `ip` (fallo del servidor) y
+        responde cuántos le quedan."""
         with self._lock:
             self._conn.execute(
                 "UPDATE quota SET count = count - 1 WHERE ip = ? AND day = ? AND count > 0",
                 (ip, self._today()),
             )
             self._conn.commit()
+        return self.remaining(ip)
 
     def remaining(self, ip: str) -> int:
         """Cuota restante de `ip` hoy, sin consumir."""

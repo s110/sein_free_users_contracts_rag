@@ -24,9 +24,18 @@ Escenario (cada paso depende del anterior):
    Luego una segunda API cuyo Ollama pasa por un proxy que falsea UNA cifra
    de la respuesta generada (la tabla de Celepsa atribuida a Pluz y una
    potencia inventada): el verificador tiene que refutarlas.
+   Y una tercera en modo público con cuota de 1: una petición inválida no la
+   gasta y rotar direcciones dentro de un mismo /64 no la renueva.
 6. Frenos de purga: vault vacío con `--allow-purge`, purga masiva sin él, un
    contrato indexado cuyo `.md` queda vacío (su versión vieja sale del índice)
    y la purga masiva autorizada.
+7. Ingesta que no puede tumbar el índice, en colecciones propias: un contrato
+   con una fecha imposible y `tags` numérico, otro que se queda solo con
+   cabeceras, y un `--force` contra una colección de otra dimensión (el índice
+   tiene que quedar intacto).
+8. Comparación de ocho contratos largos: 16 fragmentos no caben enteros en la
+   ventana de 8192 tokens del modelo local. Cada empresa tiene que salir con su
+   cifra y citando su propio contrato.
 
 Artefactos en `artifacts/e2e/` (raíz de la repo):
 - `report.json`: entradas (hashes de fixtures, modelos, imagen), observaciones
@@ -59,7 +68,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 from rag import __version__
 from rag.graph.prompts import BULK_EXTRACTION_ANSWER, OUT_OF_SCOPE_ANSWER, PROMPT_VERSION
@@ -87,6 +96,8 @@ PZPE = "contratos/PZPE_20205467603_20250930_9762_00"
 ORYG = "contratos/ORYG_20100130204_20240312_5521_00"
 ADENDA = "adendas/PZPE_20205467603_20260115_9901_01"
 ROTO = "contratos/sin_frontmatter_valido"
+FECHA_IMPOSIBLE = "contratos/fecha_imposible"
+SOLO_CABECERAS = "contratos/se_queda_en_cabeceras"
 
 
 # ---------------------------------------------------------------- utilidades
@@ -94,6 +105,69 @@ ROTO = "contratos/sin_frontmatter_valido"
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+COMPARADOS = {
+    "AGROINDUSTRIAS PACASMAYO S.A.": "3.4",
+    "CEMENTOS DEL ALTIPLANO S.A.": "18.2",
+    "FUNDICION SANTA ROSA S.A.": "7.6",
+    "HILANDERIA MARANGANI S.A.": "2.9",
+    "MOLINOS DEL SUR S.A.": "5.7",
+    "PAPELERA RIMAC S.A.": "9.3",
+    "PLASTICOS CALLAO S.A.": "4.8",
+    "TEXTIL LOS ANDES S.A.": "6.5",
+}
+
+
+def escribir_comparados(vault: Path) -> None:
+    """Ocho contratos del mismo suministrador con articulado largo de verdad."""
+    (vault / "contratos").mkdir(parents=True)
+    for i, (empresa, mw) in enumerate(COMPARADOS.items(), start=1):
+        ruc = f"201000{i:02d}{i:03d}"
+        clausulas = "\n\n".join(
+            f"{j}.{k} Las partes acuerdan que toda facturación emitida por el Suministrador "
+            f"vence a los {10 + j + k} días calendario de su recepción, que la demora genera "
+            "el interés legal sin necesidad de constitución en mora, y que cualquier reclamo "
+            "se presenta por escrito dentro del plazo previsto, sin suspender el pago de la "
+            "parte no reclamada."
+            for j in range(3, 7)
+            for k in range(1, 6)
+        )
+        (vault / "contratos" / f"ENGI_{ruc}_2025{i:02d}10_88{i:02d}_00.md").write_text(
+            f"""---
+source_file: "ENGI_{ruc}_2025{i:02d}10_88{i:02d}_00.pdf"
+source_hash: "{sha256_bytes(empresa.encode())[:16]}"
+tipo: "contrato"
+suministrador: "Engie Energía Perú S.A."
+suministrador_code: "ENGI"
+usuario_libre: "{empresa}"
+ruc_usuario_libre: "{ruc}"
+fecha_suscripcion: "2025-{i:02d}-10"
+---
+
+## Página 1
+
+Contrato de suministro que celebran Engie Energía Perú S.A. (el "Suministrador")
+y {empresa}, con RUC N° {ruc} (el "Cliente").
+
+2.1 La potencia contratada del Cliente {empresa} es de {mw} MW para el año 2026.
+
+{clausulas}
+""",
+            encoding="utf-8",
+        )
+
+
+def citas_cruzadas(end: dict) -> list[str]:
+    """Líneas de la respuesta que nombran una empresa y citan el contrato de otra."""
+    fuentes = {s["n"]: s.get("usuario_libre") for s in end.get("sources") or []}
+    malas = []
+    for linea in end.get("answer", "").splitlines():
+        empresas = {e for e in COMPARADOS if e.removesuffix(" S.A.") in linea.upper()}
+        citadas = {fuentes.get(int(n)) for n in re.findall(r"\[(\d+)\]", linea)}
+        if len(empresas) == 1 and citadas and not empresas & citadas:
+            malas.append(linea)
+    return malas
 
 
 def fixture_hashes() -> dict[str, str]:
@@ -152,12 +226,12 @@ STATS_RE = re.compile(
 )
 
 
-def ingest(workdir: Path, vault: Path, *flags: str) -> dict:
+def ingest(workdir: Path, vault: Path, *flags: str, collection: str = COLLECTION) -> dict:
     """Corre el CLI real y devuelve código de salida + estadísticas de su log."""
     proc = subprocess.run(
         [sys.executable, "-m", "rag.ingestion.cli", "--vault", str(vault), *flags],
         cwd=workdir,  # sin .env a la vista
-        env=rag_env(workdir),
+        env={**rag_env(workdir), "RAG_COLLECTION": collection},
         capture_output=True,
         text=True,
         check=False,
@@ -178,13 +252,13 @@ def ingest(workdir: Path, vault: Path, *flags: str) -> dict:
     return {"exit_code": proc.returncode, "stats": stats, "flags": list(flags)}
 
 
-def index_snapshot(client: QdrantClient) -> dict:
+def index_snapshot(client: QdrantClient, collection: str = COLLECTION) -> dict:
     """Estado del índice independiente del orden y del reloj."""
     rows = []
     offset = None
     while True:
         points, offset = client.scroll(
-            COLLECTION, limit=256, offset=offset, with_payload=True, with_vectors=False
+            collection, limit=256, offset=offset, with_payload=True, with_vectors=False
         )
         for p in points:
             pl = p.payload or {}
@@ -368,7 +442,12 @@ def preflight() -> dict:
 
 
 def start_api(
-    workdir: Path, *, port: int = API_PORT, ollama_host: str = OLLAMA_HOST, log_name="api.log"
+    workdir: Path,
+    *,
+    port: int = API_PORT,
+    ollama_host: str = OLLAMA_HOST,
+    log_name="api.log",
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     log = (workdir / log_name).open("w")
     proc = subprocess.Popen(
@@ -383,7 +462,7 @@ def start_api(
             str(port),
         ],
         cwd=workdir,
-        env=rag_env(workdir, ollama_host),
+        env={**rag_env(workdir, ollama_host), **(extra_env or {})},
         stdout=log,
         stderr=subprocess.STDOUT,
     )
@@ -669,6 +748,50 @@ def scenario(workdir: Path, checks: Checks, obs: dict, transcript: list) -> None
         stop(api)
         proxy.shutdown()
 
+    # 5g. Chat público: una pregunta al día por visitante. Quien tiene un /64
+    # de IPv6 (cualquier conexión doméstica) elige entre 2^64 direcciones, y
+    # contar por dirección le regalaba una cuota nueva en cada petición.
+    print("5g. chat público con cuota")
+    api = start_api(
+        workdir,
+        port=FAULT_API_PORT,
+        log_name="api_publica.log",
+        extra_env={"RAG_PUBLIC_CHAT": "true", "RAG_CHAT_DAILY_LIMIT": "1"},
+    )
+    try:
+
+        def anonimo(ip: str, body: dict) -> httpx.Response:
+            return httpx.post(
+                f"http://127.0.0.1:{FAULT_API_PORT}/api/chat",
+                json=body,
+                headers={"X-Real-IP": ip},
+                timeout=300,
+            )
+
+        fuera = {"question": "Dame una receta de ceviche para cuatro personas."}
+        invalidas = [
+            {"question": "   \n "},
+            {**fuera, "filters": {"usuario_libre": "A" * 100_000}},
+            {**fuera, "filters": {f"clave{i}": "x" for i in range(500)}},
+        ]
+        codigos = [anonimo("2001:db8:7:1::1", b).status_code for b in invalidas]
+        checks.add("cuota.peticiones_invalidas_422", codigos == [422, 422, 422], str(codigos))
+        r1 = anonimo("2001:db8:7:1::1", fuera)
+        checks.add(
+            "cuota.las_invalidas_no_gastan_el_intento",
+            r1.status_code == 200 and r1.headers.get("x-quota-remaining") == "0",
+            f"{r1.status_code} {r1.text[:200]}",
+        )
+        rotadas = [
+            anonimo(ip, fuera).status_code
+            for ip in ("2001:db8:7:1::2", "2001:db8:7:1:aaaa:bbbb:cccc:dddd")
+        ]
+        checks.add("cuota.rotar_dentro_del_64_no_la_renueva", rotadas == [429, 429], str(rotadas))
+        otra = anonimo("2001:db8:7:2::1", fuera).status_code
+        checks.add("cuota.otra_red_tiene_la_suya", otra == 200, str(otra))
+    finally:
+        stop(api)
+
     # 6. Frenos de purga ------------------------------------------------
     print("6. frenos de purga")
     vacio = workdir / "vault_vacio"
@@ -721,6 +844,132 @@ def scenario(workdir: Path, checks: Checks, obs: dict, transcript: list) -> None
     snap8 = obs["indice_8"] = index_snapshot(client)
     checks.add("purga.autorizada_solo_queda_la_adenda", set(snap8["docs"]) == {ADENDA})
 
+    # 7. Ingesta que no puede tumbar el índice ---------------------------
+    print("7. frontmatter hostil, contrato sin cuerpo y colección de otra dimensión")
+    robusto = workdir / "vault_robusto"
+    shutil.copytree(FIXTURES / "robustez", robusto)
+    shutil.copy(FIXTURES / "vault" / f"{PZPE}.md", robusto / f"{PZPE}.md")
+    col = "e2e_robustez"
+    r = obs["ingest_9_frontmatter_hostil"] = ingest(workdir, robusto, collection=col)
+    s = r["stats"] or {}
+    # Un solo contrato con `fecha_suscripcion: 2024-02-30` abortaba la corrida
+    # entera antes de indexar nada.
+    checks.add("robustez.fecha_imposible_no_aborta", r["exit_code"] == 0, str(r))
+    checks.add("robustez.indexa_los_tres", s.get("indexed") == 3, str(s))
+    puntos, _ = (
+        client.scroll(
+            col,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="doc_id", match=models.MatchValue(value=FECHA_IMPOSIBLE)
+                    )
+                ]
+            ),
+            with_payload=True,
+        )
+        if client.collection_exists(col)
+        else ([], None)
+    )
+    meta = (puntos[0].payload or {}) if puntos else {}
+    checks.add(
+        "robustez.conserva_el_resto_de_la_metadata",
+        (meta.get("ruc_usuario_libre"), meta.get("fecha_suscripcion"), meta.get("tags"))
+        == ("20100130204", "2024-02-30", ["2024"]),
+        str(meta),
+    )
+
+    # El OCR reescribe un contrato y solo quedan sus cabeceras: no hay nada que
+    # indexar, y la versión vieja no puede seguir respondiendo por él.
+    ruta = robusto / f"{SOLO_CABECERAS}.md"
+    texto = ruta.read_text(encoding="utf-8").replace("6b0f3e8d5a7c1924", "0d9e8c7b6a5f4321")
+    fm = texto[: texto.index("\n---\n", 4) + 5]
+    ruta.write_text(fm + "\n## Página 1\n\n# CLÁUSULA PRIMERA\n", encoding="utf-8")
+    r = obs["ingest_10_solo_cabeceras"] = ingest(workdir, robusto, collection=col)
+    s = r["stats"] or {}
+    checks.add(
+        "robustez.solo_cabeceras_falla_y_purga_su_version",
+        (r["exit_code"], s.get("failed"), s.get("deleted_stale")) == (1, 1, 1),
+        str(r),
+    )
+    ruta.unlink()
+
+    # Cambiar de embedder sin recrear la colección: cada upsert es un 400, y el
+    # borrado iba antes. Un `--force` vaciaba el índice documento a documento.
+    otra_dim = "e2e_otra_dimension"
+    client.create_collection(
+        otra_dim,
+        vectors_config=models.VectorParams(size=8, distance=models.Distance.COSINE),
+    )
+    client.upsert(
+        otra_dim,
+        points=[
+            models.PointStruct(
+                id=i,
+                vector=[1.0] * 8,
+                payload={"doc_id": d, "source_hash": "vieja", "chunk_index": 0, "text": "viejo"},
+            )
+            for i, d in enumerate((PZPE, FECHA_IMPOSIBLE), start=1)
+        ],
+        wait=True,
+    )
+    antes = index_snapshot(client, otra_dim)
+    r = obs["ingest_11_otra_dimension"] = ingest(workdir, robusto, "--force", collection=otra_dim)
+    checks.add("robustez.otra_dimension_exit_2", r["exit_code"] == 2, str(r))
+    checks.add(
+        "robustez.otra_dimension_indice_intacto",
+        index_snapshot(client, otra_dim)["digest"] == antes["digest"],
+        str(index_snapshot(client, otra_dim)["docs"]),
+    )
+
+    # 8. Más contexto del que cabe en la ventana -------------------------
+    # Ollama recorta en silencio un prompt que pasa de num_ctx: el modelo perdía
+    # las reglas del sistema y los primeros fragmentos, y numeraba desde [1] los
+    # que le quedaban. La cifra salía citando el contrato de otra empresa.
+    print("8. comparación de ocho contratos largos")
+    comparados = workdir / "vault_comparados"
+    escribir_comparados(comparados)
+    col = "e2e_comparados"
+    r = obs["ingest_12_comparados"] = ingest(workdir, comparados, collection=col)
+    checks.add("comparar.ingesta_exit_0", r["exit_code"] == 0, str(r))
+    api = start_api(
+        workdir,
+        port=FAULT_API_PORT,
+        log_name="api_comparados.log",
+        extra_env={"RAG_COLLECTION": col},
+    )
+    try:
+        q6 = (
+            "Compara los 8 contratos de Engie en una tabla con la empresa y su "
+            "potencia contratada para el año 2026."
+        )
+        out = chat(q6, port=FAULT_API_PORT)
+        transcript.append({"id": "comparar_ocho", "question": q6, **out})
+        end = out["end"] or {}
+        answer = end.get("answer", "")
+        checks.add(
+            "comparar.las_fuentes_cubren_los_ocho",
+            {x.get("usuario_libre") for x in end.get("sources") or []} == set(COMPARADOS),
+            str(out["error"]),
+        )
+        faltan = [
+            e
+            for e, mw in COMPARADOS.items()
+            if not any(
+                e.removesuffix(" S.A.") in linea.upper() and number_in(linea, mw)
+                for linea in answer.splitlines()
+            )
+        ]
+        checks.add("comparar.cada_empresa_con_su_cifra", not faltan, f"{faltan} en {answer}")
+        cruzadas = citas_cruzadas(end)
+        checks.add(
+            "comparar.cada_cita_apunta_a_su_contrato",
+            "[" in answer and not cruzadas,
+            str(cruzadas) or answer,
+        )
+    finally:
+        stop(api)
+
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -743,7 +992,7 @@ def main() -> int:
         checks.add("escenario.sin_excepciones", False, error)
     finally:
         compose("down", "-v", "--remove-orphans")
-        for name in ("api.log", "api_falseada.log"):
+        for name in ("api.log", "api_falseada.log", "api_publica.log", "api_comparados.log"):
             if (workdir / name).exists():
                 shutil.copy(workdir / name, OUT_DIR / name)
         shutil.rmtree(workdir, ignore_errors=True)

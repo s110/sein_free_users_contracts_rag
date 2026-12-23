@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     @property
+    def active_llm_model(self) -> str:
+        """El modelo que genera de verdad, según el proveedor."""
+        return self.deepseek_model if self.llm_provider == "deepseek" else self.llm_model
+
+    @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 

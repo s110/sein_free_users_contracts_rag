@@ -51,7 +51,7 @@ echo "RAG_API_KEY=$(openssl rand -hex 24)" >> .env
   descuido.
 - **Chat público con cuota (`RAG_PUBLIC_CHAT=true`)**: /api/chat acepta
   visitantes sin clave, limitados a `RAG_CHAT_DAILY_LIMIT` preguntas por IP
-  y día (UTC), contadas en un SQLite que sobrevive a los deploys (volumen
+  (por red /64 en IPv6) y día (UTC), contadas en un SQLite que sobrevive a los deploys (volumen
   `quota_state`). Una `X-API-Key` válida salta la cuota — el dueño usa su
   propio sitio sin límite — y `/api/documents` y `/api/meta` siguen
   exigiendo la clave, porque publican RUC de usuarios libres. El
@@ -170,6 +170,10 @@ docker compose --profile ingest run --rm ingest   # ingesta manual
 Señales de problema típicas:
 
 - `health.status = degraded` + `missing_models` → `make models`.
+- La ingesta sale con 2 y dice que la colección guarda vectores de otra
+  dimensión → cambiaste `RAG_EMBEDDING_MODEL`. El índice sigue intacto: vuelve
+  al modelo anterior, o ingesta en una `RAG_COLLECTION` nueva y apunta ahí el
+  backend cuando termine.
 - Respuestas lentas con usuarios concurrentes → es esperado: un solo LLM de
   4B atiende en serie. El rate limit de nginx mantiene la cola corta.
 - Memoria: qwen3.5:4b (~3.4GB) + qwen3-embedding:0.6b (~0.6GB) + Qdrant +

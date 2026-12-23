@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,6 +52,11 @@ class FakeQdrant:
 
     def collection_exists(self, name):  # noqa: ARG002
         return self.exists
+
+    def get_collection(self, name):  # noqa: ARG002
+        vectors = SimpleNamespace(size=4)  # la dimensión de FakeEmbedder
+        params = SimpleNamespace(vectors=vectors)
+        return SimpleNamespace(config=SimpleNamespace(params=params))
 
     def create_collection(self, collection_name, vectors_config):  # noqa: ARG002
         self.created = True
