@@ -41,7 +41,7 @@ Las secciones van de mayor a menor importancia.
 | 3 | Bucle agéntico y resultado de la respuesta | `TypedDict` parcial: `scope`, `no_context`, `grounded`, `claims_total` | `backend/src/rag/graph/agent.py` | Rechazo y Sin verificar comparten campos en el evento `end` (`no_context` ya sale con `grounded: null`) |
 | 4 | Veredicto por afirmación del verificador | Listas de `(estado, motivo)` por afirmación en dos rondas | `backend/src/rag/graph/agent.py` | Precedencia Sustentada sobre Refutada (el tope de 25 ya se informa) |
 | 5 | Protocolo SSE de `/api/chat` | Orden de eventos de LangGraph, flag `sources_sent`, dict `final` | `backend/src/rag/api/main.py` | `final` duplica el estado del grafo (la cuota ya se devuelve si el agente falla) |
-| 6 | Mensaje del asistente en el frontend | Campos opcionales de `ChatMessage` | `frontend/src/App.tsx` | El paso del agente se oculta al llegar el texto (la respuesta detenida ya se marca y el historial ya respeta los topes) |
+| 6 | Mensaje del asistente en el frontend | Campos opcionales de `ChatMessage` | `frontend/src/App.tsx` | Sano (el paso de verificación ya se ve, la respuesta detenida se marca y el historial respeta los topes) |
 | 7 | Cadena SLURM de lectura y verificación | Filas sin `error` en dos JSONL, sucesor en la cola | `tools/figuras/figuras_job.slurm` | Sucesor congelado con el `.slurm` del `sbatch` (el estado terminal ya existe) |
 | 8 | Estado de una página en el pipeline de figuras | Presencia de `.jpg`, filas JSONL, cabecera en el `.md` | `tools/figuras/prep_figuras.py`, `extraer_figuras.py` | Dos lecturas de una clave comparten la verificación de la vieja (el worklist ya no pierde filas) |
 | 9 | Fusión en el vault por oleadas | El propio texto del `.md` (cabeceras y marcadores) | `tools/figuras/fusionar_figuras.py` | Bloques de formato viejo sin salida salvo el cierre |
@@ -68,7 +68,7 @@ vault se salta, se reindexa, falla o se purga.
 - `indexer.py:396-404` aviso de los doc_id de `--reindexar-lista` que no están en el vault.
 - `indexer.py:406` cálculo de `stale`; `indexer.py:411-454` `_purge_stale` con sus frenos.
 - `indexer.py:64-66` `IngestStats.ok`.
-- `backend/src/rag/ingestion/loader.py:87-97` `read_document` lanza `OSError` si no lee el fichero y `EmptyDocumentError` si el cuerpo está vacío; `loader.py:75-84` `load_document` devuelve `None` en los dos casos; `loader.py:99-105` hash de respaldo sin `source_hash`.
+- `backend/src/rag/ingestion/loader.py:92-102` `read_document` lanza `OSError` si no lee el fichero y `EmptyDocumentError` si el cuerpo está vacío; `loader.py:80-89` `load_document` devuelve `None` en los dos casos; `loader.py:104-110` hash de respaldo sin `source_hash`.
 - `backend/src/rag/ingestion/chunker.py:44-45` id `uuid5(doc_id|source_hash|i)`.
 - `backend/src/rag/ingestion/cli.py:79` `--allow-purge` sube el umbral a 1.0; `cli.py:101` código de salida.
 
@@ -129,7 +129,7 @@ stateDiagram-v2
 
 **Riesgos.**
 
-1. *verificado*. Ventana de ausencia. Entre el borrado con `wait=True` (`indexer.py:367`) y el upsert (`indexer.py:368`) el documento no existe para la API. Con `--force` la ventana se repite una vez por documento. Una consulta en ese momento no ve el documento, y `find_extreme_docs` (`backend/src/rag/retrieval/store.py:265`) puede elegir otro como "el más reciente".
+1. *verificado*. Ventana de ausencia. Entre el borrado con `wait=True` (`indexer.py:367`) y el upsert (`indexer.py:368`) el documento no existe para la API. Con `--force` la ventana se repite una vez por documento. Una consulta en ese momento no ve el documento, y `find_extreme_docs` (`backend/src/rag/retrieval/store.py:266`) puede elegir otro como "el más reciente".
 2. *verificado*. Estado Zombi. Un documento indexado cuyo `.md` queda vacío conservaba su versión vieja sin límite de tiempo, porque se marcaba como visto. Cada corrida sale con 1. El E2E probaba solo un vacío nuevo (`backend/e2e/run_e2e.py:555-573`), sin versión previa.
    **Arreglado** (commit `3da35b2`): un `.md` vaciado ya no cuenta como visto y su versión entra en la purga con los mismos frenos; el E2E lo prueba (`run_e2e.py:818-838`). La corrida sigue saliendo con 1 mientras el fichero esté vacío, como pide el E2E para cualquier documento vacío.
 3. *verificado*. Renombrado masivo. Si cambian más de la mitad de los doc_id (por ejemplo, al reorganizar carpetas), las versiones nuevas se indexan dentro del bucle y la purga posterior se retiene. El índice queda con dos copias de cada contrato bajo doc_id distintos. El código de salida 1 avisa, pero el retrieval ya sirve duplicados.
@@ -276,13 +276,13 @@ Resultados terminales, tal como llegan en el evento `end`:
 
 **Riesgos.**
 
-1. *verificado*. `no_context` devolvía `grounded: true`. El frontend lo filtraba porque exige `total > 0` para la insignia (`frontend/src/components/Message.tsx:49`). `backend/eval/run_eval.py:56` suma `bool(grounded)`: cada "no está en el índice" contaba como respuesta fundamentada. El grounded rate subía cuando el retrieval empeoraba.
+1. *verificado*. `no_context` devolvía `grounded: true`. El frontend lo filtraba porque exige `total > 0` para la insignia (`frontend/src/components/Message.tsx:54`). `backend/eval/run_eval.py:56` suma `bool(grounded)`: cada "no está en el índice" contaba como respuesta fundamentada. El grounded rate subía cuando el retrieval empeoraba.
    **Arreglado** (commit `03c57b3`): `no_context` devuelve `grounded: None` (`agent.py:759`), y el eval deja de contarlo como fundamentado.
 2. *verificado*. Rechazo y Sin verificar tienen la misma combinación de campos. Solo el texto de la respuesta los separa. Un cliente distinto del frontend no puede saber que la verificación no corrió.
 3. *verificado*. Con filtros de la UI que dejan cero resultados, `rewrite` cambia solo `search_query` (`agent.py:491`). Los filtros siguen. El agente gasta dos reformulaciones y dos búsquedas antes de Sin contexto. Esto ocurre con los puntos legados sin `*_norm` (máquina 11).
 4. *verificado* el mecanismo, *hipótesis* el disparador. En modo multi-documento con selector temporal, el reintento sin filtros (`agent.py:406-410`) no comprueba si los `doc_id` vienen del selector. Si la búsqueda acotada devolviera vacío, el generador recibiría una `selector_note` que nombra N documentos y un contexto de otros. La búsqueda densa con filtro casi siempre devuelve puntos, así que el caso es raro.
 5. *verificado*. No hay reintento ni fallback entre modelos o proveedores. El proveedor se fija al construir el agente (`backend/src/rag/llm.py:23`, `llm.py:41`). Solo `verify` atrapa excepciones (`agent.py:643`, `agent.py:674`). Un fallo en cualquier otro nodo termina en Error.
-6. *verificado*. La búsqueda léxica cae a solo densa sin señal (`backend/src/rag/retrieval/store.py:249-251`). El modo degradado solo aparece como WARNING en el log. El agente, la API y el usuario no lo ven.
+6. *verificado*. La búsqueda léxica cae a solo densa sin señal (`backend/src/rag/retrieval/store.py:250-252`). El modo degradado solo aparece como WARNING en el log. El agente, la API y el usuario no lo ven.
 7. *verificado*. Con el modelo local, un prompt más largo que `num_ctx` no falla: Ollama le corta el principio. En modo multi-documento se perdían las reglas del sistema y los primeros fragmentos, y el modelo numeraba desde `[1]` los que le quedaban. `end.sources` seguía con la numeración completa, así que cada cita apuntaba al contrato de otra empresa.
    **Arreglado** (commit `c253096`): `_fit_window` recorta el historial más viejo y el final de cada fragmento hasta que el prompt cabe, y deja un WARNING en el log. El E2E lo prueba con ocho contratos.
 
@@ -339,12 +339,12 @@ hay documentos, no hay respuesta, el extractor falla o no devuelve nada.
 **Riesgos.**
 
 1. *verificado*. Tope silencioso. `raw[:MAX_CLAIMS]` cortaba en 25. Si las 25 primeras se sostenían, `grounded` era `True` y la insignia decía "25 afirmaciones contrastadas". La interfaz no avisaba de las afirmaciones que no se contrastaron.
-   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:651-652`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:67-75`).
+   **Arreglado** (commit `03c57b3`): las sobrantes se cuentan en `claims_unchecked` (`agent.py:651-652`), `grounded` no puede ser `True` con ellas y el frontend muestra "N afirmaciones sin contrastar" (`Message.tsx:72-80`).
 2. *verificado* el mecanismo, *hipótesis* el impacto. Precedencia Sustentada sobre Refutada (`agent.py:721-725`). Una afirmación que un fragmento contradice y otro sostiene termina Sustentada. Si el fragmento que la sostiene es de otro contrato con la misma cifra, la atribución errónea puede pasar.
 3. *verificado*, menor. El refutador podía devolver `sin_cita`. Ese valor se mezclaba con el `sin_cita` del extractor, aunque la afirmación sí tenía cita.
    **Arreglado** (commit `03c57b3`): `_refute` solo acepta `REFUTE_STATES` (`agent.py:614`, `prompts.py:247`); un `sin_cita` del refutador cuenta como sin veredicto.
 4. *verificado*. Sin verificar llegaba al frontend sin ninguna insignia. El usuario no distinguía una respuesta que nadie verificó de una respuesta sin datos.
-   **Arreglado** (commit `03c57b3`): una respuesta con fuentes, sin afirmaciones contrastadas y sin `no_context` lleva la marca "Sin verificar" (`Message.tsx:76-85`).
+   **Arreglado** (commit `03c57b3`): una respuesta con fuentes, sin afirmaciones contrastadas y sin `no_context` lleva la marca "Sin verificar" (`Message.tsx:81-90`).
 
 ---
 
@@ -410,7 +410,7 @@ stateDiagram-v2
    **Arreglado** (commit `65c2d78`): el intento se cobra dentro del handler, después de validar el cuerpo (`main.py:369`), y un error del agente lo devuelve (`main.py:425-430`, `quota.py:95-103`). Un corte de red o "Detener" siguen contando a propósito: devolverlos permitiría preguntas gratis abandonándolas a medias.
 2. *hipótesis*. Desconexión del cliente. Starlette cancela el generador. `except Exception` (`main.py:421`) no atrapa la cancelación, así que no se emite `error` y la cancelación llega a la llamada httpx en curso. Las búsquedas que corren en `asyncio.to_thread` (`agent.py:391-439`) terminan en su hilo. Si Ollama detiene la generación al cerrarse la conexión depende de Ollama.
 3. *verificado*. `final` duplica el estado del grafo (`main.py:391`). Hoy funciona porque cada nodo devuelve un parche plano sin reducers. Si un nodo futuro usa un reducer de lista, o un sub-runnable lleva el nombre de un paso, `final` diverge del estado real sin ningún error.
-4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:511`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:138-152`). El usuario ve desaparecer una cita.
+4. *verificado*, menor. El texto que llega en tokens puede diferir de `end.answer`, porque `strip_ghost_citations` (`agent.py:511`) quita marcadores `[n]` que ya se mostraron. El frontend reemplaza el contenido al recibir `end` (`frontend/src/App.tsx:178-193`). El usuario ve desaparecer una cita.
 5. *verificado*. El lector del frontend descartaba en silencio cualquier excepción del manejador de eventos, además de los frames corruptos: el `try` envolvía `onEvent(JSON.parse(...))`.
    **Arreglado** (commit `d1a4160`): el `try` envuelve solo `JSON.parse`, y una excepción del manejador llega al `catch` de `send` como error visible (`frontend/src/api.ts:128-140`).
 6. *verificado*. El evento `error` devolvía el intento, pero la cabecera `X-Quota-Remaining` ya había salido con el intento cobrado. La interfaz decía "Agotaste tus preguntas de hoy" con una pregunta disponible.
@@ -425,8 +425,8 @@ stateDiagram-v2
 **Dónde.**
 
 - `frontend/src/types.ts:23-39` `ChatMessage`.
-- `frontend/src/App.tsx:77-179` `send`: `App.tsx:80` guarda de `busy`; `App.tsx:86-94` historial; `App.tsx:96-100` placeholder; `App.tsx:123` y `App.tsx:160-166` flag `finished`; `App.tsx:167-172` abort y errores; `App.tsx:181` `stop`; `App.tsx:183-192` `nuevaConversacion`.
-- `frontend/src/components/Message.tsx:24`, `:35`, `:42`, `:49`, `:58`, `:67`, `:76`, `:86`, `:99` derivación visual.
+- `frontend/src/App.tsx:106-216` `send`: `App.tsx:109` guarda de `busy`; `App.tsx:120-125` historial; `App.tsx:127-131` placeholder; `App.tsx:161` y `App.tsx:200-202` flag `finished`; `App.tsx:203-208` abort y errores; `App.tsx:218` `stop`; `App.tsx:220-234` `nuevaConversacion`; `App.tsx:236-241` `recuperarConversacion`.
+- `frontend/src/components/Message.tsx:33`, `:37`, `:42`, `:49`, `:54`, `:63`, `:72`, `:81`, `:91`, `:104` derivación visual.
 
 **Codificación.** Campos opcionales de `ChatMessage`: `streaming`, `status`,
 `error`, `stopped`, `content`, `grounded`, `claimsTotal`, `claimsUnchecked`,
@@ -440,7 +440,8 @@ petición.
 |---|---|
 | Conectando | `streaming`, `status = "Conectando"`, `content = ""` |
 | Trabajando | `streaming`, `status` del paso, `content = ""` |
-| Escribiendo | `streaming`, `content` no vacío |
+| Escribiendo | `streaming`, `content` no vacío, sin `status` |
+| Verificando | `streaming`, `content` no vacío, `status` del paso |
 | Completo | `streaming = false`, sin `error`, valores de `end` |
 | Error | `error` definido (evento `error`, HTTP o red) |
 | Cortado | `error` de "La conexión se cortó" (sin terminal) |
@@ -452,9 +453,14 @@ stateDiagram-v2
     Conectando --> Trabajando: status
     Trabajando --> Trabajando: status o sources
     Trabajando --> Escribiendo: token
-    Escribiendo --> Escribiendo: token o status
+    Escribiendo --> Escribiendo: token
+    Escribiendo --> Verificando: status
     Trabajando --> Completo: end
     Escribiendo --> Completo: end
+    Verificando --> Completo: end
+    Verificando --> Error: evento error
+    Verificando --> Cortado: stream sin terminal
+    Verificando --> Detenido: Detener
     Conectando --> Error: HTTP 401 429 o 5xx
     Trabajando --> Error: evento error
     Escribiendo --> Error: evento error
@@ -470,17 +476,18 @@ stateDiagram-v2
 
 **Invariantes.**
 
-- Una sola petición en curso: `busy` (`App.tsx:80`). Se cumple.
-- Todo stream termina en un estado no `streaming`: `finished` (`App.tsx:160-166`). Se cumple.
-- El historial solo lleva pares completos de pregunta y respuesta (`App.tsx:86-94`). Se cumple.
+- Una sola petición en curso: `busy` (`App.tsx:109`). Se cumple.
+- Todo stream termina en un estado no `streaming`: `finished` (`App.tsx:200-202`). Se cumple.
+- El historial solo lleva pares completos de pregunta y respuesta (`App.tsx:120-125`). Se cumple.
 
 **Riesgos.**
 
 1. *verificado*. Detenido se veía como Completo. El `catch` ponía `streaming: false` sin `error`, y el pie mostraba el botón de fuentes sin ninguna marca de "detenida". El texto parcial entraba al historial del turno siguiente como respuesta del asistente. Si el usuario detenía antes del primer token, el historial llevaba un turno de asistente vacío.
-   **Arreglado** (commit `d1a4160`): Detener marca el mensaje con `stopped` (`App.tsx:171`), el pie muestra "Respuesta detenida" (`Message.tsx:42-48`) y el par pregunta y respuesta sale del historial (`App.tsx:86-94`).
+   **Arreglado** (commit `d1a4160`): Detener marca el mensaje con `stopped` (`App.tsx:207`), el pie muestra "Respuesta detenida" (`Message.tsx:49-53`) y el par pregunta y respuesta sale del historial (`App.tsx:120-125`).
 2. *verificado*. Un Error sacaba del historial la respuesta pero dejaba la pregunta. El turno siguiente enviaba dos mensajes de usuario seguidos.
-   **Arreglado** (commit `d1a4160`): la pregunta sale del historial junto con su respuesta fallida (`App.tsx:86-94`).
-3. *verificado*, menor. El paso del agente se oculta en cuanto hay texto (`Message.tsx:24`). Durante `verify` el usuario ve el cursor y ningún indicador del paso.
+   **Arreglado** (commit `d1a4160`): la pregunta sale del historial junto con su respuesta fallida (`App.tsx:120-125`).
+3. *verificado*, menor. El paso del agente se ocultaba en cuanto había texto. Durante `verify` el usuario veía el cursor y ningún indicador del paso.
+   **Arreglado** (commit `aa43d71`): cada token borra `status` y el paso siguiente lo vuelve a poner debajo del texto (`Message.tsx:37-41`).
 4. *verificado*, sin impacto. `nuevaConversacion` con un stream activo vacía la lista y aborta. El `catch` posterior llama a `updateLast` sobre una lista vacía y escribe el índice `-1`. React lo ignora.
 5. *verificado*. Estado sin salida. `ChatRequest` admite 50 mensajes de 8000 caracteres. A partir de la pregunta 27, o después de una respuesta más larga que ese tope, cada pregunta recibía un 422. El historial solo crece, así que el error se repetía hasta vaciar la conversación.
    **Arreglado** (commit `8ab4a71`): `api.ts` envía los últimos 50 mensajes y recorta cada uno a 8000 caracteres.
@@ -694,7 +701,7 @@ compatibles con lo que espera el retrieval.
 
 - `backend/src/rag/ingestion/indexer.py:73-103` `ensure_collection`; `indexer.py:84` solo crea si falta; `indexer.py:293-294` dimensión del embedder.
 - `indexer.py:105-145` índices de payload; `indexer.py:147-197` `backfill_norm_fields`; `indexer.py:232-257` payload con `tipo` en minúsculas y espejos `*_norm`.
-- `backend/src/rag/retrieval/store.py:37-69` filtros: `*_norm` (`store.py:44-53`) y doble grafía de `tipo` (`store.py:59-66`).
+- `backend/src/rag/retrieval/store.py:40-72` filtros: `*_norm` (`store.py:47-56`) y doble grafía de `tipo` (`store.py:62-69`).
 - `backend/src/rag/config.py:37` modelo de embeddings.
 - `backend/src/rag/api/main.py:293-326` health.
 
@@ -726,11 +733,11 @@ stateDiagram-v2
 
 **Riesgos.**
 
-1. *verificado* el código, *hipótesis* la existencia de puntos legados. `backfill_norm_fields` (`indexer.py:147`) no tiene llamador en el repositorio. Un punto legado solo pasa a Actual si su documento se reindexa. Los filtros por razón social y suministrador buscan en `*_norm` (`store.py:44-53`) y no encuentran esos puntos. Con filtro de la UI no hay reintento sin filtro, y la pregunta termina en Sin contexto. El comentario de `store.py:60-62` sugiere que el índice histórico tiene puntos legados.
+1. *verificado* el código, *hipótesis* la existencia de puntos legados. `backfill_norm_fields` (`indexer.py:147`) no tiene llamador en el repositorio. Un punto legado solo pasa a Actual si su documento se reindexa. Los filtros por razón social y suministrador buscan en `*_norm` (`store.py:47-56`) y no encuentran esos puntos. Con filtro de la UI no hay reintento sin filtro, y la pregunta termina en Sin contexto. El comentario de `store.py:63-65` sugiere que el índice histórico tiene puntos legados.
 2. *verificado*. Cambio de modelo de embeddings. `ensure_collection` no recrea una colección existente (`indexer.py:84`), tampoco con `--force`. Con otra dimensión falla cada upsert, y cada búsqueda densa de la API lanza una excepción que termina en `error`. Con la misma dimensión, los documentos al día se saltan por hash, conservan vectores del modelo viejo, y la búsqueda densa compara vectores de dos modelos sin aviso. `/api/health` solo comprueba que el modelo exista en Ollama (`main.py:318-326`).
    **Arreglado en parte** (commit `b6113a3`): con otra dimensión el daño era mayor que un upsert fallido. El borrado va antes, así que `--force` vaciaba el índice documento a documento. Ahora la ingesta compara la dimensión antes de tocar nada y sale con 2. Con la misma dimensión el riesgo sigue abierto.
 3. *verificado*. Con la colección ausente (despliegue nuevo antes de la primera ingesta), `store.count` lanza una excepción y `/api/health` informaba `qdrant: error` aunque Qdrant respondiera.
-   **Arreglado** (commit `1e5b90a`): el health pregunta si la colección existe y responde `qdrant: ok` y `collection: missing`, con estado degradado (`main.py:296-311`, `store.py:257-258`).
+   **Arreglado** (commit `1e5b90a`): el health pregunta si la colección existe y responde `qdrant: ok` y `collection: missing`, con estado degradado (`main.py:296-311`, `store.py:258-259`).
 
 ---
 
@@ -742,7 +749,7 @@ stateDiagram-v2
 
 - `backend/src/rag/api/quota.py:66-93` `hit`: `quota.py:76-81` UPSERT; `quota.py:83-91` rechazo sin inflar; `quota.py:95-103` `refund`; `quota.py:116-124` poda una vez por día de proceso; `quota.py:28-32` segundos hasta la medianoche UTC.
 - `backend/src/rag/api/main.py:202-241` `chat_access` y `consume_quota`; `main.py:437-440` cabecera `X-Quota-Remaining`.
-- `frontend/src/api.ts:96-113` lectura de la cuota; `frontend/src/App.tsx:28`, `:345` aviso.
+- `frontend/src/api.ts:96-113` lectura de la cuota; `frontend/src/App.tsx:32`, `:408` aviso.
 
 **Codificación.** Filas `(ip, day, count)` en SQLite. El día es una cadena de
 fecha UTC: el paso de día es implícito, porque cambia la clave. `_pruned_day`
@@ -770,7 +777,7 @@ redeploy (volumen `quota_state`). Se cumplen. La máquina del backend es sana.
 1. *verificado*. El intento se consumía aunque la respuesta fallara o el usuario la detuviera (máquina 5, riesgo 1).
    **Arreglado** (commit `65c2d78`) para el error del agente y la petición mal formada. Detener y un corte de red siguen contando, por diseño.
 2. *verificado*. Tras guardar una API key, `quotaRemaining` conservaba el último valor. Con clave válida el backend no envía `X-Quota-Remaining`, y `api.ts:112-113` solo actualiza cuando la cabecera existe. El aviso "Agotaste tus preguntas de hoy" seguía visible con acceso ilimitado hasta recargar.
-   **Arreglado** (commit `65c2d78`): guardar la clave vacía `quotaRemaining` (`App.tsx:249`).
+   **Arreglado** (commit `65c2d78`): guardar la clave vacía `quotaRemaining` (`App.tsx:293`).
 3. *verificado*, menor. `Retry-After` valía siempre 86400. No coincidía con la medianoche UTC que anuncia el mensaje.
    **Arreglado** (commit `65c2d78`): `Retry-After` lleva los segundos hasta la medianoche UTC (`main.py:239`, `quota.py:28-32`).
 4. *verificado*. La clave era la dirección completa. Una conexión IPv6 dispone de un /64 entero, y rotar dentro de él estrenaba cuota en cada petición.
@@ -783,7 +790,7 @@ redeploy (volumen `quota_state`). Se cumplen. La máquina del backend es sana.
 **Propósito.** Informar a Docker y al usuario si el backend puede responder.
 
 **Dónde.** `backend/src/rag/api/main.py:272-334`; `backend/Dockerfile:52-53`;
-`frontend/src/App.tsx:46`.
+`frontend/src/App.tsx:43-45`.
 
 **Codificación.** Dict `out` con `status` (`ok` o `degraded`), un campo por
 componente (`qdrant`, `collection`, `ollama`, `missing_models`) y HTTP 200 o
@@ -801,7 +808,7 @@ stateDiagram-v2
 **Riesgos.**
 
 1. *verificado*. Con `RAG_LLM_PROVIDER=deepseek`, el health no prueba DeepSeek (`main.py:318-322`). Informa `ok` con el proveedor de generación caído.
-2. *verificado*. El frontend lee la salud una sola vez al montar (`App.tsx:46`). El indicador no cambia durante la sesión.
+2. *verificado*. El frontend leía la salud una sola vez al montar y el indicador no cambiaba durante la sesión. **Arreglado** (commit `aa43d71`): la vuelve a leer tras cada turno (`App.tsx:212`).
    La lectura descartaba además el 503 del estado degradado, así que "degradado" era un estado inalcanzable en la interfaz. **Arreglado** (commit `8ab4a71`).
 3. *hipótesis*. El docstring del health esperaba que `restart: unless-stopped` reaccionara a `unhealthy`. Docker sin Swarm no reinicia un contenedor por ese motivo; la marca solo informa.
    **Arreglado** (commit `1e5b90a`): el docstring ya no lo promete (`main.py:276-280`). El comportamiento de Docker no cambia.
@@ -893,6 +900,6 @@ La verificación que no corre ya lleva la marca "Sin verificar".
 ### Riesgos que siguen abiertos y por qué
 
 - Necesitan una decisión de producto o de operación: 1.1 (la ventana de ausencia; invertir el orden de upsert y borrado cambia el modo de fallo hacia dos generaciones), 1.3 (renombrado masivo), 1.5 (cerrojo entre corridas), 2.3 (hash del `.md` en el payload; obliga a reindexar todo el índice una vez), 3.2, 3.3, 3.5, 4.2, 11.1 y 11.2.
-- Comportamiento aceptado o documentado: 1.6 (nadie lee el manifiesto), 2.6 (el cierre reinicia el backend), 3.6 y 6.3 (avisos de interfaz), 5.4, 6.4, 7.5, 9.1 y 10.1 (el cierre los resuelve), 13.1 (probar DeepSeek en cada healthcheck tiene costo) y 13.2.
+- Comportamiento aceptado o documentado: 1.6 (nadie lee el manifiesto), 2.6 (el cierre reinicia el backend), 3.6 (aviso de interfaz), 5.4, 6.4, 7.5, 9.1 y 10.1 (el cierre los resuelve), 13.1 (probar DeepSeek en cada healthcheck tiene costo).
 - Hipótesis sin confirmar y sin un arreglo pequeño: 1.4, 2.4, 2.5, 3.4, 5.2 y 8.3.
 - Latentes, sin fallo hoy: 5.3 y 10.2.
