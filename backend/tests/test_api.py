@@ -7,7 +7,8 @@ frontend necesita para renderizar las citas.
 
 from __future__ import annotations
 
-import orjson
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -266,7 +267,7 @@ class TestChatSse:
         for frame in raw.split("\n\n"):
             line = next((x for x in frame.split("\n") if x.startswith("data: ")), None)
             if line:
-                out.append(orjson.loads(line[6:]))
+                out.append(json.loads(line[6:]))
         return out
 
     def test_emite_status_tokens_y_end(self, settings, ollama):
