@@ -12,12 +12,12 @@ Contrato de confiabilidad (espejo del pipeline OCR río arriba):
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import orjson
 from qdrant_client import QdrantClient, models
 
 from ..schemas import Chunk, normalize_text_filter
@@ -273,7 +273,7 @@ def upsert_chunks(
 def write_manifest_line(manifest_path: Path, record: dict) -> None:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     with manifest_path.open("ab") as f:
-        f.write(orjson.dumps(record) + b"\n")
+        f.write(json.dumps(record, ensure_ascii=False).encode() + b"\n")
 
 
 def ingest_vault(

@@ -16,10 +16,10 @@ Diseño para modelos locales chicos (4B):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 
-import orjson
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 
@@ -121,6 +121,18 @@ def order_belt(orden: object, question: str, num_docs: int | None) -> str | None
     return "mas_reciente" if newest else "mas_antiguo"
 
 
+# RecursionError: un modelo atascado repitiendo `[` anida más de lo que json admite.
+_BAD_REPLY = (ValueError, RecursionError)
+
+
+def _load_reply(text: str) -> dict:
+    data = json.loads(text)
+    # json acepta surrogates sueltos (`"\ud800"`), que después revientan al
+    # codificar la consulta en UTF-8: se rechazan aquí, con UnicodeEncodeError.
+    json.dumps(data, ensure_ascii=False).encode()
+    return data if isinstance(data, dict) else {}
+
+
 def parse_json_reply(text: str) -> dict:
     """Parser tolerante para respuestas JSON de modelos chicos."""
     text = text.strip()
@@ -128,15 +140,13 @@ def parse_json_reply(text: str) -> dict:
         text = text.strip("`")
         text = text.removeprefix("json").strip()
     try:
-        data = orjson.loads(text)
-        return data if isinstance(data, dict) else {}
-    except orjson.JSONDecodeError:
+        return _load_reply(text)
+    except _BAD_REPLY:
         start, end = text.find("{"), text.rfind("}")
         if 0 <= start < end:
             try:
-                data = orjson.loads(text[start : end + 1])
-                return data if isinstance(data, dict) else {}
-            except orjson.JSONDecodeError:
+                return _load_reply(text[start : end + 1])
+            except _BAD_REPLY:
                 pass
     return {}
 

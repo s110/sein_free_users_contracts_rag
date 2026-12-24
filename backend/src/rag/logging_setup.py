@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from datetime import UTC, datetime
-
-import orjson
 
 
 class JsonFormatter(logging.Formatter):
@@ -24,7 +23,7 @@ class JsonFormatter(logging.Formatter):
             payload.update(extra)
         # `default=str` evita que un campo no serializable haga que el
         # formatter lance dentro del logging, en producción, en cada línea.
-        return orjson.dumps(payload, default=str).decode()
+        return json.dumps(payload, default=str, ensure_ascii=False)
 
 
 def setup_logging(level: str = "INFO") -> None:

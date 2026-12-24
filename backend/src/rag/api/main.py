@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import secrets
 import uuid
 from contextlib import asynccontextmanager
 
 import httpx
-import orjson
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -242,7 +242,8 @@ async def consume_quota(request: Request) -> int | None:
 
 
 def _sse(event_type: str, data: dict) -> str:
-    return f"data: {orjson.dumps({'type': event_type, 'data': data}).decode()}\n\n"
+    payload = json.dumps({"type": event_type, "data": data}, ensure_ascii=False)
+    return f"data: {payload}\n\n"
 
 
 def _sources_from(docs: list[RetrievedChunk]) -> list[dict]:
